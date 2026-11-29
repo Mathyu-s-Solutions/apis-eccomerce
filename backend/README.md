@@ -156,7 +156,9 @@ solo aparece quien tiene RUC.
 
 **Tipo de cambio:** el que publica la SBS (dólar y euro), tomado de la API del
 BCRP y guardado en `sunat_exchange_rates`. En fines de semana y feriados devuelve
-el del último día hábil.
+el del último día hábil. Si el BCRP no responde, devuelve lo último guardado (para
+hoy, el del día guardado más reciente de los 3 anteriores; el campo `date` dice de
+qué día es la cotización).
 
 **Cuota:** los comprobantes de producción cuestan 1 (bajas y resúmenes también);
 `/status`, `/documents`, `/catalogs` y `/exchange-rate` son gratis; `/ruc` y
@@ -408,7 +410,7 @@ sigue funcionando aunque la API esté caída.
 | `sunat-cpe`, `sunat-beta` | El WSDL del `billService` de producción y de beta. |
 | `sunat-api` | El servidor de tokens de las APIs REST (a un cliente inexistente le responde 400). |
 | `sunat-padron` | Un RUC conocido y otro al azar (lee el bucket). Con un padrón de más de 7 días: "con demoras". Solo con `PADRON_URL`. |
-| `sunat-exchange` | La serie del dólar SBS en la API del BCRP. |
+| `sunat-exchange` | Lo que recibe un cliente en `/exchange-rate`: la cotización del BCRP o, si no responde (su firewall rechaza a ratos con 403 las IP de Google Cloud), la última guardada; de paso guarda la de hoy. Cae solo si no hay ninguna; con una de más de 5 días, "con demoras". 30 s por intento. |
 
 Cada chequeo tiene 10 s; si falla se reintenta una vez a los 2 s (si responde, queda
 "con demoras"), y más de 5 s también es "con demoras". El motivo que se guarda es

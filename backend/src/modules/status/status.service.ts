@@ -3,7 +3,7 @@ import { CONFIG_TOKEN, type AppConfig } from '../../config/configuration';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ShalomWebClient } from '../shalom/shalom-web.client';
 import { ShalomService, type LookupBy } from '../shalom/shalom.service';
-import { BCRP } from '../sunat/consultas/exchange-rate.service';
+import { ExchangeRateService } from '../sunat/consultas/exchange-rate.service';
 import { PadronService } from '../sunat/consultas/padron.service';
 import { limaNow } from '../sunat/core/time';
 import { BILL_SERVICE_URL } from '../sunat/transport/bill-service';
@@ -20,6 +20,8 @@ const RETENTION_DAYS = 91;
 const PROBE_RUC = '20131312955';
 /** Un padrón más viejo que esto: SUNAT no publicó uno nuevo o falló el workflow padron-ruc. */
 const PADRON_MAX_AGE_DAYS = 7;
+/** Una cotización más vieja que esto (un feriado largo con fin de semana llega a 5): el BCRP no publica o no se le puede leer. */
+const EXCHANGE_MAX_AGE_DAYS = 5;
 const NIL_CLIENT = '00000000-0000-0000-0000-000000000000';
 /** Sin ninguna guía conocida, se busca una que no existe (prueba el captcha y la búsqueda). */
 const NO_GUIDE: LookupBy = { orderNumber: '99999999', orderCode: 'ZZZZ' };
@@ -70,6 +72,7 @@ export class StatusService {
     private readonly shalom: ShalomService,
     private readonly padron: PadronService,
     private readonly alerts: StatusAlerts,
+    private readonly exchange: ExchangeRateService,
   ) {}
 
   /** Corre todos los chequeos, los guarda y avisa al admin si algo se cayó o volvió. Nunca lanza. */
@@ -175,18 +178,21 @@ export class StatusService {
         },
       },
       {
-        // La serie del dólar SBS de los últimos 10 días en la API del BCRP.
+        // Lo que recibe un cliente en GET /v1/sunat/exchange-rate: la cotización del BCRP o, si
+        // el BCRP no responde (su firewall rechaza a ratos con 403 las IP de Google Cloud), la
+        // última guardada. Pedirla al BCRP directo dejaba la página en rojo por esos 403 aunque
+        // los clientes recibían la cotización. De paso deja guardada la de hoy para los clientes.
         id: 'sunat-exchange',
-        run: async (signal) => {
+        // El servicio reintenta el BCRP 3 veces (15 s cada una) antes de usar lo guardado.
+        timeoutMs: 30_000,
+        slowMs: 10_000,
+        run: async () => {
+          const rates = await this.exchange.rates().catch((e: unknown) => {
+            throw new ProbeError('No se pudo leer la cotización del BCRP', { cause: e instanceof Error && e.cause !== undefined ? e.cause : e });
+          });
+          if (!rates.USD) throw new ProbeError('El BCRP no trajo la cotización del dólar');
           const today = limaNow().date;
-          // Sin un User-Agent de navegador, su PHP pega una traza de error después del JSON.
-          const res = await get(`${BCRP}/PD04640PD/json/${shiftDays(today, -10)}/${today}`, signal, { accept: 'application/json', 'user-agent': 'Mozilla/5.0 (compatible; MathyuAPIs/1.0)' });
-          expectOk(res);
-          const text = await res.text();
-          const extra = text.search(/<[a-z!]/i);
-          if (extra === 0) throw new ProbeError('Respondió HTML en vez de JSON');
-          const periods = (JSON.parse(extra > 0 ? text.slice(0, extra) : text) as { periods?: unknown }).periods;
-          if (!Array.isArray(periods)) throw new ProbeError('Respuesta inesperada');
+          if (rates.USD.date < shiftDays(today, -EXCHANGE_MAX_AGE_DAYS)) return { degraded: `Cotización al ${rates.USD.date}` };
         },
       },
     ];

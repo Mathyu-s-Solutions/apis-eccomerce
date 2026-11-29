@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildConfig } from '../src/config/configuration';
 import { envSchema } from '../src/config/env.validation';
 import type { PrismaService } from '../src/prisma/prisma.service';
+import { ExchangeRateService } from '../src/modules/sunat/consultas/exchange-rate.service';
 import type { PadronService } from '../src/modules/sunat/consultas/padron.service';
 import { ShalomWebClient } from '../src/modules/shalom/shalom-web.client';
 import type { ShalomService } from '../src/modules/shalom/shalom.service';
@@ -19,7 +20,9 @@ describe.skipIf(!enabled)('página de estado: chequeos reales', () => {
   const config = buildConfig(envSchema.parse({}));
   const prisma = { enabled: true, $queryRaw: async () => [{ '?column?': 1 }] } as unknown as PrismaService;
   // Sin captcha (SHALOM_CAPTCHA_PROVIDER=none): el rastreo de Shalom no se prueba aquí.
-  const service = new StatusService(config, prisma, new ShalomWebClient(config), {} as ShalomService, {} as PadronService, {} as StatusAlerts);
+  // El tipo de cambio sin BD: siempre le pregunta al BCRP.
+  const exchange = new ExchangeRateService(config, { enabled: false } as PrismaService);
+  const service = new StatusService(config, prisma, new ShalomWebClient(config), {} as ShalomService, {} as PadronService, {} as StatusAlerts, exchange);
 
   for (const probe of service.probes()) {
     it(`${probe.id} responde`, { timeout: 30_000 }, async () => {

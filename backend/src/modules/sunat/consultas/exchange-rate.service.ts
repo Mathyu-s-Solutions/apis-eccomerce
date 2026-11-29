@@ -12,7 +12,7 @@ const SERIES = [
   { currency: 'USD', description: 'Dólar de N.A.', purchase: 'PD04639PD', sale: 'PD04640PD' },
   { currency: 'EUR', description: 'Euro', purchase: 'PD04647PD', sale: 'PD04648PD' },
 ] as const;
-export const BCRP = 'https://estadisticas.bcrp.gob.pe/estadisticas/series/api';
+const BCRP = 'https://estadisticas.bcrp.gob.pe/estadisticas/series/api';
 const MONTHS: Record<string, string> = { ene: '01', jan: '01', feb: '02', mar: '03', abr: '04', apr: '04', may: '05', jun: '06', jul: '07', ago: '08', aug: '08', set: '09', sep: '09', oct: '10', nov: '11', dic: '12', dec: '12' };
 
 export interface ExchangeRate {
@@ -78,11 +78,14 @@ export class ExchangeRateService {
       }
       rates = this.pick(await pending);
     } catch (e) {
+      // Su firewall (Imperva) rechaza a ratos con 403 las IP de Google Cloud.
       this.logger.warn(`El BCRP no respondió el tipo de cambio de ${day}: ${String(e)}`);
-      // Mejor el último dato guardado que ninguno.
-      if (stored) return stored;
-      if (hit) return hit.rates;
-      throw new ServiceUnavailableException('El tipo de cambio no está disponible en este momento. Inténtalo de nuevo en unos minutos.');
+      // Mejor el último dato guardado que ninguno: el de esa fecha o, si es hoy, el del último
+      // día guardado, que es lo mismo que el BCRP devuelve hasta que publica el de hoy. Se
+      // recuerda unos minutos para no esperar al BCRP en cada request mientras rechaza.
+      const fallback = stored ?? hit?.rates ?? (day === today ? await this.loadRecent(day).catch(() => null) : null);
+      if (fallback) return this.remember(day, today, fallback);
+      throw new ServiceUnavailableException('El tipo de cambio no está disponible en este momento. Inténtalo de nuevo en unos minutos.', { cause: e });
     }
     await this.save(day, rates);
     return this.remember(day, today, rates);
@@ -157,6 +160,17 @@ export class ExchangeRateService {
       };
     }
     return rates;
+  }
+
+  /** Lo guardado del día más reciente de los 3 anteriores a `day` (el worker guarda el de hoy cada 30 min). */
+  private async loadRecent(day: string): Promise<Record<string, ExchangeRate> | null> {
+    if (!this.prisma.enabled) return null;
+    const latest = await this.prisma.sunatExchangeRate.findFirst({
+      where: { date: { lt: day, gte: shift(day, -3) } },
+      orderBy: { date: 'desc' },
+      select: { date: true },
+    });
+    return latest ? this.load(latest.date) : null;
   }
 
   private async save(day: string, rates: Record<string, ExchangeRate>): Promise<void> {

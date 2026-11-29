@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { buildConfig } from '../src/config/configuration';
 import { envSchema } from '../src/config/env.validation';
 import type { PrismaService } from '../src/prisma/prisma.service';
+import type { ExchangeRateService } from '../src/modules/sunat/consultas/exchange-rate.service';
 import type { PadronService } from '../src/modules/sunat/consultas/padron.service';
 import type { ShalomWebClient } from '../src/modules/shalom/shalom-web.client';
 import type { LookupBy, ShalomService } from '../src/modules/shalom/shalom.service';
@@ -18,7 +19,7 @@ function setup(opts: { guides: string[]; visible: string[]; trackedRecently?: bo
   const prisma = { enabled: true, shalomGuide: { findMany } } as unknown as PrismaService;
   const probe = vi.fn(async (by: LookupBy) => ('oseId' in by && opts.visible.includes(by.oseId) ? {} : null));
   const shalom = { trackedRecently: () => !!opts.trackedRecently, probe } as unknown as ShalomService;
-  const service = new StatusService(config, prisma, {} as ShalomWebClient, shalom, {} as PadronService, {} as StatusAlerts);
+  const service = new StatusService(config, prisma, {} as ShalomWebClient, shalom, {} as PadronService, {} as StatusAlerts, {} as ExchangeRateService);
   const check = service.probes().find((p) => p.id === 'shalom-tracking')!;
   return { run: () => check.run(new AbortController().signal), probe, findMany };
 }

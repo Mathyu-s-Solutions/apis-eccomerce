@@ -27,8 +27,12 @@ export interface CheckResult {
 
 /** Error de un chequeo con un motivo que se puede mostrar en público ("HTTP 503"). */
 export class ProbeError extends Error {
-  constructor(readonly detail: string) {
-    super(detail);
+  /** `cause`: el error interno, que solo va en la alerta al admin. */
+  constructor(
+    readonly detail: string,
+    options?: ErrorOptions,
+  ) {
+    super(detail, options);
   }
 }
 

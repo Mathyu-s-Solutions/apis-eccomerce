@@ -39,10 +39,13 @@ function duration(ms: number): string {
   return `${Math.floor(h / 24)} días y ${h % 24} h`;
 }
 
-/** El error completo (para el admin, no para la página pública), recortado. */
+const errorText = (err: unknown): string => (err instanceof Error ? `${err.name === 'Error' ? '' : `${err.name}: `}${err.message}` : String(err));
+
+/** El error completo (para el admin, no para la página pública) y su causa, recortado. */
 function internalError(err: unknown): string | null {
   if (err === undefined) return null;
-  const text = err instanceof Error ? `${err.name === 'Error' ? '' : `${err.name}: `}${err.message}` : String(err);
+  const cause = err instanceof Error ? err.cause : undefined;
+  const text = cause === undefined ? errorText(err) : `${errorText(err)} ← ${errorText(cause)}`;
   return text.length > 300 ? `${text.slice(0, 300)}…` : text;
 }
 
