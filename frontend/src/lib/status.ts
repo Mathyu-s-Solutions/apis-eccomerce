@@ -56,7 +56,7 @@ export const COMPONENTS: StatusComponent[] = [
   { id: 'sunat-beta', group: 'sunat', name: 'Entorno de pruebas (beta)', description: 'Servicio de comprobantes de SUNAT beta, sin validez tributaria.' },
   { id: 'sunat-api', group: 'sunat', name: 'Guías de remisión, validez y SIRE', description: 'APIs REST de SUNAT.' },
   { id: 'sunat-padron', group: 'sunat', name: 'Consulta RUC y DNI', description: 'Padrón reducido que publica SUNAT cada día.' },
-  { id: 'sunat-exchange', group: 'sunat', name: 'Tipo de cambio', description: 'Cotización SBS desde la API del BCRP.' },
+  { id: 'sunat-exchange', group: 'sunat', name: 'Tipo de cambio', description: 'Cotización SBS del BCRP, o la última guardada si el BCRP no responde.' },
 ];
 
 export function groupName(group: GroupId): string {
@@ -146,14 +146,27 @@ async function pingApi(): Promise<ApiHealth> {
     } catch (e) {
       detail = e instanceof Error && (e.name === 'TimeoutError' || e.name === 'AbortError') ? 'No respondió en 8 s' : 'Sin conexión';
     }
+    console.warn(`Ping a la API, intento ${i + 1}: ${detail} tras ${Date.now() - started} ms`);
   }
   return { ok: false, latencyMs: null, detail, checkedAt: new Date().toISOString() };
 }
 
-// Un minuto en caché: la página no le pega a Neon ni a la API en cada visita. unstable_cache
-// no guarda los errores (la BD caída se vuelve a intentar en la siguiente visita).
+/**
+ * El ping se reusa un minuto en cada instancia (la página no le pega a la API en cada visita),
+ * pero siempre se hace dentro de la request que lo pide. Con unstable_cache, la revalidación en
+ * segundo plano daba "No respondió en 8 s" sin que el ping llegara a la API (no figura en los
+ * logs de Cloud Run) y esa falla quedaba en caché para las visitas siguientes (29-nov-2026).
+ */
+let lastPing: { at: number; health: Promise<ApiHealth> } | null = null;
+
+function livePing(): Promise<ApiHealth> {
+  if (!lastPing || Date.now() - lastPing.at > 60_000) lastPing = { at: Date.now(), health: pingApi() };
+  return lastPing.health;
+}
+
+// Un minuto en caché: la página no le pega a Neon en cada visita. unstable_cache no guarda los
+// errores (la BD caída se vuelve a intentar en la siguiente visita).
 const cachedChecks = unstable_cache(loadChecks, ['status-checks'], { revalidate: 60 });
-const cachedPing = unstable_cache(pingApi, ['status-api-ping'], { revalidate: 60 });
 
 /**
  * La caché entrega lo que tiene y renueva por detrás: tras horas sin visitas serían datos
@@ -171,7 +184,7 @@ export async function readStatus(): Promise<{ checks: StatusChecks | null; healt
       console.error('No se pudo leer status_checks:', e);
       return null;
     }),
-    fresh(cachedPing, pingApi, (h) => h.checkedAt),
+    livePing(),
   ]);
   return { checks, health, now: Date.now() };
 }
