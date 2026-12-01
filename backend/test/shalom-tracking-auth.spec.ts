@@ -40,7 +40,7 @@ function setup(opts: { platform?: boolean; accounts?: Record<string, Array<{ ref
   } as unknown as PrismaService;
   const secrets = { available: true, open: (s: string) => s.replace('sealed:', '') } as unknown as SecretBox;
   const config = {
-    shalom: { tracking: opts.platform === false ? {} : { email: 'plataforma@mathyu.pe', password: 'clave-plataforma' }, captcha: { poolSize: 1 } },
+    shalom: { tracking: opts.platform === false ? { login: true } : { login: true, email: 'plataforma@mathyu.pe', password: 'clave-plataforma' }, captcha: { poolSize: 1 } },
   } as unknown as AppConfig;
   const auth = new ShalomTrackingAuth(config, web, captcha, prisma, secrets);
   return { auth, logins, dbReads, config, captcha };
@@ -124,6 +124,26 @@ describe('sesión de Shalom Pro para rastrear (Shalom la exige desde el 30-nov-2
       { route: 'rastrea/buscar', token: 'tok-plataforma@mathyu.pe-2' },
       { route: 'rastrea/estados', token: 'tok-plataforma@mathyu.pe-2' },
     ]);
+  });
+
+  it('con el login apagado rastrea sin sesión; si Shalom rechaza, también pausa', async () => {
+    const s = setup();
+    (s.config.shalom.tracking as { login: boolean }).login = false;
+    const { seen, shalom } = tracking(s, 100);
+    await expect(shalom.statusByOseId('555')).rejects.toBeInstanceOf(ShalomAuthError);
+    await expect(shalom.statusByOseId('556')).rejects.toBeInstanceOf(ShalomAuthError);
+    expect(s.logins).toEqual([]);
+    expect(seen).toEqual([{ route: 'rastrea/buscar', token: undefined }]);
+  });
+
+  it('si Shalom no deja iniciar sesión con la cuenta de la plataforma, pausa: no reintenta el login en cada consulta', async () => {
+    const s = setup();
+    (s.config.shalom.tracking as { password: string }).password = 'equivocada';
+    const { seen, shalom } = tracking(s, 0);
+    await expect(shalom.statusByOseId('555')).rejects.toBeInstanceOf(ShalomAuthError);
+    await expect(shalom.statusByOseId('556')).rejects.toBeInstanceOf(ShalomAuthError);
+    expect(s.logins).toEqual(['plataforma@mathyu.pe']);
+    expect(seen).toEqual([]);
   });
 
   it('si Shalom rechaza aun con sesión recién iniciada, pausa el rastreo: no vuelve a iniciar sesión ni gasta captcha', async () => {

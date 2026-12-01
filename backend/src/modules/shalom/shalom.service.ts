@@ -32,9 +32,10 @@ export const GONE_TTL_MS = 6 * HOUR;
  */
 export const MISSING_TTL_MS = 2 * HOUR;
 /**
- * Si Shalom rechaza el rastreo aun con una sesión recién iniciada, no se insiste por este
- * tiempo: cada intento inicia sesión con la cuenta de Shalom Pro de un cliente (la que usa
- * para crear guías) y gasta captchas. Pasó el 30-nov-2026: su propia web tampoco rastreaba.
+ * Si Shalom rechaza el rastreo (401/403) aun con una sesión recién iniciada, o sin login, no
+ * se insiste por este tiempo: cada intento gasta captcha y, con login, inicia sesión con la
+ * cuenta de Shalom Pro de un cliente (la que usa para crear guías). Pasó el 30-nov-2026 (su
+ * propia web tampoco rastreaba) y el 1-dic (403 desde Google Cloud y captcha rechazado).
  */
 export const TRACKING_BLOCK_MS = 15 * 60_000;
 const byName = (a: Place, b: Place) => a.name.localeCompare(b.name, 'es');
@@ -161,7 +162,15 @@ export class ShalomService implements CourierAdapter {
     // sale sin gastar captcha. Luego el token, y recién la sesión: dura 120 s.
     await this.web.trackSlot(maxWaitMs);
     for (;;) {
-      const auth = this.auth ? await this.auth.token(userId) : null;
+      let auth: { key: string; token: string; fresh: boolean } | null = null;
+      try {
+        auth = this.auth?.enabled ? await this.auth.token(userId) : null;
+      } catch (err) {
+        // Shalom no dejó iniciar sesión (captcha o contraseña rechazados): tampoco se insiste,
+        // o cada consulta volvería a intentar el login y la cuenta terminaría bloqueada.
+        if (err instanceof ShalomAuthError || (err instanceof UpstreamError && err.getStatus() === 400)) throw this.pause(err);
+        throw err;
+      }
       try {
         return await this.search(by, auth ? { 'x-auth-token': auth.token } : {});
       } catch (err) {
@@ -171,12 +180,17 @@ export class ShalomService implements CourierAdapter {
           this.auth!.invalidate(auth.key);
           continue;
         }
-        // Ni con sesión recién iniciada: Shalom no deja rastrear. No se insiste por un rato.
-        this.trackingBlockedUntil = Date.now() + TRACKING_BLOCK_MS;
-        this.logger.warn(`Shalom rechaza el rastreo aun con sesión de Shalom Pro (${err.message}): se pausa ${TRACKING_BLOCK_MS / 60_000} min.`);
-        throw this.trackingBlocked(TRACKING_BLOCK_MS);
+        // Ni con sesión recién iniciada (o sin login, apagado): Shalom no deja rastrear.
+        throw this.pause(err);
       }
     }
+  }
+
+  /** No se insiste por un rato: cada intento gasta captcha y, con login, la cuenta de un cliente. */
+  private pause(err: Error): ShalomAuthError {
+    this.trackingBlockedUntil = Date.now() + TRACKING_BLOCK_MS;
+    this.logger.warn(`Shalom rechaza el rastreo (${err.message}): se pausa ${TRACKING_BLOCK_MS / 60_000} min.`);
+    return this.trackingBlocked(TRACKING_BLOCK_MS);
   }
 
   /** Hasta cuándo no se intenta rastrear (Shalom rechazó el rastreo con sesión recién iniciada). */
@@ -184,7 +198,7 @@ export class ShalomService implements CourierAdapter {
 
   private trackingBlocked(ms: number): ShalomAuthError {
     const s = Math.max(1, Math.ceil(ms / 1000));
-    return new ShalomAuthError('/rastrea/buscar', 403, `Shalom no está permitiendo rastrear guías en este momento (también falla en su web). Reintenta en ${Math.ceil(s / 60)} min.`, s);
+    return new ShalomAuthError('/rastrea/buscar', 403, `Shalom está rechazando las consultas de rastreo en este momento. Reintenta en ${Math.ceil(s / 60)} min.`, s);
   }
 
   private async search(by: LookupBy, headers: Record<string, string>): Promise<ShalomLookup | null> {

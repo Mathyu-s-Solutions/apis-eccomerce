@@ -51,6 +51,11 @@ export class ShalomTrackingAuth {
     @Optional() private readonly secrets?: SecretBox,
   ) {}
 
+  /** Si se rastrea con sesión (SHALOM_TRACKING_LOGIN). Apagado, el rastreo va sin login. */
+  get enabled(): boolean {
+    return this.config.shalom.tracking.login;
+  }
+
   /** Token para rastrear en nombre de `userId` (o de la plataforma). `fresh`: se acaba de iniciar sesión. */
   async token(userId?: string, now = Date.now()): Promise<{ key: string; token: string; fresh: boolean }> {
     const userKey = userId ? `user:${userId}` : null;

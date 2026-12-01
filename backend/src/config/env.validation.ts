@@ -64,6 +64,10 @@ export const envSchema = z.object({
   // ose_id. Sin ella, se usa la última guía que alguien rastreó.
   // Cuenta de Shalom Pro de la plataforma para rastrear (desde el 30-nov-2026 Shalom pide login):
   // la usan los clientes sin cuenta de Shalom Pro conectada y la página de estado.
+  // Rastrear con sesión de Shalom Pro (ShalomTrackingAuth). Apagado: el 1-dic Shalom también
+  // rechazaba el captcha del login. Encenderlo solo cuando la prueba
+  // scripts/probes/shalom-tracking-login-probe.mjs pase.
+  SHALOM_TRACKING_LOGIN: z.preprocess((v) => v === 'true' || v === '1', z.boolean()).default(false),
   SHALOM_TRACKING_EMAIL: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
   SHALOM_TRACKING_PASSWORD: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
   SHALOM_STATUS_GUIDE: z.preprocess((v) => (v === '' ? undefined : v), z.string().regex(/^\d+(:\w+)?$/).optional()),

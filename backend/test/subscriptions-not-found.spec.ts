@@ -1,4 +1,5 @@
 import { NotFoundException } from '@nestjs/common';
+import { UpstreamError } from '../src/common/errors/upstream.error';
 import { describe, expect, it } from 'vitest';
 import type { ApiKeyRecord } from '../src/auth/api-key.store';
 import type { AppConfig } from '../src/config/configuration';
@@ -28,6 +29,13 @@ describe('guías que Shalom acaba de decir que no están', () => {
     guides.markMissing(await guideKey('12345678', 'AB12'));
     const subs = new TrackingSubscriptionsService(noDb, shalomWith(guides), {} as never, {} as never);
     await expect(subs.subscribe(RECORD, 'shalom', { orderNumber: '12345678', orderCode: 'ab12' })).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('si Shalom falla (caído, limitando), la suscripción responde el error sin despertar la base', async () => {
+    const down = new UpstreamError('shalom', 'Shalom no está permitiendo rastrear guías en este momento.', { status: 503 });
+    const shalom = { knownNotFound: async () => false, trackGuide: async () => Promise.reject(down) } as unknown as ShalomService;
+    const subs = new TrackingSubscriptionsService(noDb, shalom, {} as never, {} as never);
+    await expect(subs.subscribe(RECORD, 'shalom', { orderNumber: '12345678', orderCode: 'AB12' })).rejects.toBe(down);
   });
 
   it('knownNotFound: solo lo que se sabe en memoria y mientras dura la marca', async () => {

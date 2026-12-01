@@ -88,6 +88,24 @@ export class TrackingSubscriptionsService {
     // Una guía que Shalom acaba de decir que no está: 404 sin ir a la base (hay clientes que
     // reintentan cada pocos minutos, y cada consulta despertaría Neon).
     if (courier === 'shalom' && (await this.shalom.knownNotFound(guide))) throw new NotFoundException(NOT_FOUND.shalom);
+
+    // Primero se valida la guía con el courier y recién después se lee la base: si el courier
+    // falla (guía que no existe, Shalom caído) no se toca la base. Hay clientes que reintentan
+    // cada 5 min, y leer la base en cada intento la tenía despierta (1-dic: 71% de la noche con
+    // el rastreo de Shalom caído). En Shalom se guarda el ose_id, nunca la clave. Lo que cuesta:
+    // un cliente que ya está en su máximo gasta un rastreo antes del 409.
+    let tracking: TrackingResult | null;
+    let upstreamRef: string | null = null;
+    if (courier === 'shalom') {
+      const found = await this.shalom.trackGuide(guide, { userId });
+      if (!found) throw new NotFoundException(NOT_FOUND.shalom);
+      upstreamRef = found.oseId;
+      tracking = found.tracking;
+    } else {
+      tracking = await this.olva.track(guide);
+      if (!tracking) throw new NotFoundException(NOT_FOUND.olva);
+    }
+
     const existing = await this.prisma.trackingSubscription.findUnique({
       where: { userId_product_orderNumber: { userId, product: courier, orderNumber: guide.orderNumber } },
     });
@@ -103,19 +121,6 @@ export class TrackingSubscriptionsService {
       if (active >= max) {
         throw new ConflictException(`Ya vigilas ${active} guías de ${courier} (máximo ${max} con tu plan). Quita alguna o sube de plan.`);
       }
-    }
-
-    // Se valida la guía con el courier: en Shalom se guarda el ose_id, nunca la clave.
-    let tracking: TrackingResult | null;
-    let upstreamRef: string | null = null;
-    if (courier === 'shalom') {
-      const found = await this.shalom.trackGuide(guide, { userId });
-      if (!found) throw new NotFoundException(NOT_FOUND.shalom);
-      upstreamRef = found.oseId;
-      tracking = found.tracking;
-    } else {
-      tracking = await this.olva.track(guide);
-      if (!tracking) throw new NotFoundException(NOT_FOUND.olva);
     }
 
     const now = new Date();

@@ -62,7 +62,7 @@ export interface AppConfig {
     /** Búsquedas de guías por minuto a Shalom (por instancia). */
     trackPerMinute: number;
     /** Cuenta de Shalom Pro de la plataforma para rastrear (ver ShalomTrackingAuth). */
-    tracking: { email?: string; password?: string };
+    tracking: { login: boolean; email?: string; password?: string };
     captcha: {
       headless: boolean;
       poolSize: number;
@@ -128,7 +128,7 @@ export function buildConfig(env: Env): AppConfig {
       captchaProvider: env.SHALOM_CAPTCHA_PROVIDER,
       statusGuide: env.SHALOM_STATUS_GUIDE,
       trackPerMinute: env.SHALOM_TRACK_PER_MINUTE,
-      tracking: { email: env.SHALOM_TRACKING_EMAIL?.trim(), password: env.SHALOM_TRACKING_PASSWORD },
+      tracking: { login: env.SHALOM_TRACKING_LOGIN, email: env.SHALOM_TRACKING_EMAIL?.trim(), password: env.SHALOM_TRACKING_PASSWORD },
       captcha: {
         headless: env.SHALOM_CAPTCHA_HEADLESS,
         poolSize: env.SHALOM_CAPTCHA_POOL_SIZE,
