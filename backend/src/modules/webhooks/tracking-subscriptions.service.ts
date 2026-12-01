@@ -109,7 +109,7 @@ export class TrackingSubscriptionsService {
     let tracking: TrackingResult | null;
     let upstreamRef: string | null = null;
     if (courier === 'shalom') {
-      const found = await this.shalom.trackGuide(guide);
+      const found = await this.shalom.trackGuide(guide, { userId });
       if (!found) throw new NotFoundException(NOT_FOUND.shalom);
       upstreamRef = found.oseId;
       tracking = found.tracking;
@@ -163,7 +163,7 @@ export class TrackingSubscriptionsService {
   private current(s: TrackingSubscription): Promise<TrackingResult | null> {
     if (s.product === 'shalom') {
       if (!s.upstreamRef) return Promise.resolve(null);
-      return this.shalom.statusByOseId(s.upstreamRef, s.orderNumber);
+      return this.shalom.statusByOseId(s.upstreamRef, s.orderNumber, s.userId);
     }
     return this.olva.track({ orderNumber: s.orderNumber, orderCode: s.orderCode ?? undefined });
   }

@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto';
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { Prisma, type ShalomProAccount } from '../../../../generated/prisma';
 import type { ApiKeyRecord } from '../../../auth/api-key.store';
 import { quotaScope } from '../../../auth/plan-quota';
@@ -7,6 +7,7 @@ import { TtlCache } from '../../../common/cache/ttl-cache';
 import { SecretBox } from '../../../common/crypto/secret-box';
 import { UpstreamError } from '../../../common/errors/upstream.error';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { ShalomTrackingAuth } from '../shalom-tracking-auth';
 import {
   DEFAULT_PRO_ACCOUNT,
   documentType,
@@ -257,6 +258,7 @@ export class ShalomProService {
     private readonly prisma: PrismaService,
     private readonly secrets: SecretBox,
     private readonly guides: ShalomGuideCache,
+    @Optional() private readonly trackingAuth?: ShalomTrackingAuth,
   ) {}
 
   private db(): PrismaService {
@@ -305,6 +307,8 @@ export class ShalomProService {
     this.productsCache.delete(sessionKey(account));
     if (existing) await this.ensureHistory(existing);
     await this.logConnection(account, 'connect');
+    // El rastreo usa la cuenta del cliente: que la vuelva a mirar (pudo cambiar la contraseña).
+    this.trackingAuth?.forget(userId);
     return view(account);
   }
 
@@ -361,6 +365,7 @@ export class ShalomProService {
     await this.ensureHistory(account);
     await this.db().shalomProAccount.delete({ where: { userId_ref: { userId, ref } } });
     await this.logConnection(account, 'disconnect');
+    this.trackingAuth?.forget(userId);
     if (jar) void this.client.request(jar, 'POST', '/auth/logout').catch(() => undefined);
   }
 

@@ -40,6 +40,17 @@ export type ShalomPost = <T = unknown>(
  *   3) POST /api/v1/web/<ruta> con X-Proxy-Token + X-Session-Key
  *   4) respuesta puede venir AES-256-CBC cifrada con la sessionKey
  */
+/**
+ * Shalom rechazó la llamada por falta de sesión (401/403). Desde el 30-nov-2026 el rastreo
+ * exige iniciar sesión con una cuenta de Shalom Pro (ver ShalomTrackingAuth); sin ella, nginx
+ * responde 403. Es 503 para el cliente: no es un error de lo que mandó.
+ */
+export class ShalomAuthError extends UpstreamError {
+  constructor(route: string, status: number, message?: string) {
+    super('shalom', message || `Shalom rechazó la sesión para rastrear (${status} en ${route}).`, { status: 503 });
+  }
+}
+
 @Injectable()
 export class ShalomWebClient {
   private readonly logger = new Logger(ShalomWebClient.name);
@@ -266,6 +277,7 @@ export class ShalomWebClient {
       payload = this.decrypt(s.sessionKey, payload.data);
     }
 
+    if (res.status === 401 || res.status === 403) throw new ShalomAuthError(clean, res.status, payload?.message);
     if (res.status >= 400 || payload?.success === false) {
       throw new UpstreamError(
         this.UPSTREAM,

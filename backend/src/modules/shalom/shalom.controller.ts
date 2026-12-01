@@ -35,6 +35,8 @@ import {
 import { orNotFound } from '../../common/courier/locations';
 import { Cost } from '../../auth/cost.decorator';
 import { ForProduct } from '../../auth/product.decorator';
+import { CurrentKey } from '../../auth/current-key.decorator';
+import type { ApiKeyRecord } from '../../auth/api-key.store';
 import { ShalomService } from './shalom.service';
 import {
   SHALOM_BATCH_MAX,
@@ -139,10 +141,11 @@ export class ShalomController {
     },
   })
   async status(
+    @CurrentKey() key: ApiKeyRecord | undefined,
     @Body(new ZodValidationPipe(ShalomStatusSchema)) dto: ShalomStatusDto,
     @Query(new ZodValidationPipe(RawQuerySchema)) query: RawQueryDto,
   ) {
-    const result = await this.shalom.statusByOseId(dto.oseId);
+    const result = await this.shalom.statusByOseId(dto.oseId, dto.oseId, key?.userId ?? undefined);
     if (!result) throw new NotFoundException('No se encontró la guía con ese ose_id en Shalom.');
     return withRaw(result, query.raw);
   }
@@ -159,10 +162,11 @@ export class ShalomController {
   @ApiNotFoundResponse({ description: 'Shalom no tiene esa guía con esa clave (no gasta cuota).' })
   @ApiBody({ schema: TRACK_BODY })
   async track(
+    @CurrentKey() key: ApiKeyRecord | undefined,
     @Body(new ZodValidationPipe(ShalomTrackSchema)) dto: ShalomTrackDto,
     @Query(new ZodValidationPipe(RawQuerySchema)) query: RawQueryDto,
   ) {
-    const result = await this.shalom.track(dto);
+    const result = await this.shalom.track(dto, { userId: key?.userId ?? undefined });
     if (!result) throw new NotFoundException('No se encontró la guía con esa clave en Shalom.');
     return withRaw(result, query.raw);
   }
@@ -182,10 +186,11 @@ export class ShalomController {
   @ApiQuery(RAW_QUERY)
   @ApiBody({ schema: { type: 'object', required: ['orders'], properties: { orders: { type: 'array', items: TRACK_BODY } } } })
   async trackBatch(
+    @CurrentKey() key: ApiKeyRecord | undefined,
     @Body(new ZodValidationPipe(ShalomTrackBatchSchema)) dto: ShalomTrackBatchDto,
     @Query(new ZodValidationPipe(RawQuerySchema)) query: RawQueryDto,
   ) {
-    const results = await this.shalom.trackBatch(dto.orders);
+    const results = await this.shalom.trackBatch(dto.orders, key?.userId ?? undefined);
     return results.map((r) => r && withRaw(r, query.raw));
   }
 

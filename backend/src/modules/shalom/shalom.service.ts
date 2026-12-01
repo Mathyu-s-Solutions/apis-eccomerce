@@ -1,4 +1,4 @@
-import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Optional } from '@nestjs/common';
 import type {
   Agency,
   CourierAdapter,
@@ -11,7 +11,8 @@ import { filterAgencies } from '../../common/courier/agency-search';
 import { departmentId, provinceId } from '../../common/courier/locations';
 import { UpstreamError } from '../../common/errors/upstream.error';
 import { CONFIG_TOKEN, type AppConfig } from '../../config/configuration';
-import { ShalomWebClient } from './shalom-web.client';
+import { ShalomAuthError, ShalomWebClient } from './shalom-web.client';
+import { ShalomTrackingAuth } from './shalom-tracking-auth';
 import { guideKey, ShalomGuideCache } from './shalom-guide-cache';
 import { CAPTCHA_PROVIDER, type CaptchaProvider } from '../../common/captcha/captcha.provider';
 import { mapShalomAgency, mapShalomStatus, type ShalomSearch } from './shalom.mapper';
@@ -83,6 +84,7 @@ export class ShalomService implements CourierAdapter {
     @Inject(CAPTCHA_PROVIDER) private readonly captcha: CaptchaProvider,
     @Inject(CONFIG_TOKEN) private readonly config: AppConfig,
     private readonly guides: ShalomGuideCache,
+    @Optional() private readonly auth?: ShalomTrackingAuth,
   ) {}
 
   /** Todas las agencias (sin captcha, con caché de 6 h). */
@@ -141,22 +143,41 @@ export class ShalomService implements CourierAdapter {
    * Busca la guía (rastrea/buscar, un reCAPTCHA de action rastrea_buscar) y lee
    * sus estados en la misma sesión: desde nov-2026 rastrea/estados solo responde
    * la orden que buscó esa sesión. Con SHALOM_CAPTCHA_PROVIDER=none devuelve 501.
+   * Desde el 30-nov-2026 las dos van con la sesión de Shalom Pro del cliente `userId` (o la
+   * de la plataforma): ver ShalomTrackingAuth. Si Shalom rechaza el token, inicia sesión de
+   * nuevo y reintenta una vez.
    * `null` = Shalom no tiene esa guía (con esa clave, o con ese ose_id).
    */
-  private async lookup(by: LookupBy, maxWaitMs?: number): Promise<ShalomLookup | null> {
+  private async lookup(by: LookupBy, maxWaitMs?: number, userId?: string): Promise<ShalomLookup | null> {
     // Primero el turno (Shalom corta pasadas ~20 búsquedas por minuto): si no hay, el 503
     // sale sin gastar captcha. Luego el token, y recién la sesión: dura 120 s.
     await this.web.trackSlot(maxWaitMs);
+    for (let attempt = 0; ; attempt++) {
+      const auth = this.auth ? await this.auth.token(userId) : null;
+      try {
+        return await this.search(by, auth ? { 'x-auth-token': auth.token } : {});
+      } catch (err) {
+        if (!(err instanceof ShalomAuthError) || !auth || attempt > 0) throw err;
+        this.auth!.invalidate(auth.key);
+      }
+    }
+  }
+
+  private async search(by: LookupBy, headers: Record<string, string>): Promise<ShalomLookup | null> {
     const recaptchaToken = await this.captcha.getToken('rastrea_buscar');
     const found = await this.web.isolated(async (post) => {
       let found: { data?: Record<string, any> };
       try {
-        found = await post<{ data?: Record<string, any> }>('rastrea/buscar', {
-          numero: 'oseId' in by ? '' : by.orderNumber,
-          codigo: 'oseId' in by ? '' : by.orderCode,
-          ose_id: 'oseId' in by ? by.oseId : '',
-          recaptcha_token: recaptchaToken,
-        });
+        found = await post<{ data?: Record<string, any> }>(
+          'rastrea/buscar',
+          {
+            numero: 'oseId' in by ? '' : by.orderNumber,
+            codigo: 'oseId' in by ? '' : by.orderCode,
+            ose_id: 'oseId' in by ? by.oseId : '',
+            recaptcha_token: recaptchaToken,
+          },
+          headers,
+        );
       } catch (err) {
         // Shalom responde "No se encontró la orden de servicio."
         if (err instanceof UpstreamError && err.getStatus() === 400 && /no se encontr/i.test(err.message)) {
@@ -166,7 +187,7 @@ export class ShalomService implements CourierAdapter {
       }
       const oseId = found?.data?.ose_id;
       if (!oseId) return null;
-      const status = await post<{ message?: string; data?: Record<string, any> }>('rastrea/estados', { ose_id: String(oseId) });
+      const status = await post<{ message?: string; data?: Record<string, any> }>('rastrea/estados', { ose_id: String(oseId) }, headers);
       return { oseId: String(oseId), search: found.data ?? {}, message: status?.message, data: status?.data ?? null };
     });
     if (found) this.lastFoundAt = Date.now();
@@ -191,8 +212,8 @@ export class ShalomService implements CourierAdapter {
   }
 
   /** Lo consultado hace menos de un minuto sale del caché, sin captcha. */
-  private lookupCached(oseId: string, by: LookupBy, maxWaitMs?: number): Promise<ShalomLookup | null> {
-    return this.statusCache.get(oseId, () => this.lookup(by, maxWaitMs), (found) => found !== null);
+  private lookupCached(oseId: string, by: LookupBy, maxWaitMs?: number, userId?: string): Promise<ShalomLookup | null> {
+    return this.statusCache.get(oseId, () => this.lookup(by, maxWaitMs, userId), (found) => found !== null);
   }
 
   private static toResult(found: ShalomLookup, trackingNumber: string): TrackingResult {
@@ -205,8 +226,8 @@ export class ShalomService implements CourierAdapter {
    * ⚠️ Los ose_id son correlativos: usar SOLO ids que el cliente provea (o que
    * resolvimos con su guía y clave), nunca enumerarlos. Ver docs/investigacion-upstreams.md §1.1 y §4.
    */
-  async statusByOseId(oseId: string, trackingNumber = oseId): Promise<TrackingResult | null> {
-    const found = await this.lookupCached(oseId, { oseId });
+  async statusByOseId(oseId: string, trackingNumber = oseId, userId?: string): Promise<TrackingResult | null> {
+    const found = await this.lookupCached(oseId, { oseId }, undefined, userId);
     return found && ShalomService.toResult(found, trackingNumber);
   }
 
@@ -215,7 +236,7 @@ export class ShalomService implements CourierAdapter {
    * con él, consultar de nuevo antes del minuto no gasta captcha. `null` = Shalom
    * no tiene esa guía con esa clave.
    */
-  async trackGuide(query: TrackQuery, opts: { maxWaitMs?: number } = {}): Promise<TrackedGuide | null> {
+  async trackGuide(query: TrackQuery, opts: { maxWaitMs?: number; userId?: string } = {}): Promise<TrackedGuide | null> {
     const by = { orderNumber: query.orderNumber, orderCode: query.orderCode ?? '' };
     const key = await guideKey(by.orderNumber, by.orderCode);
     const cached = await this.guides.find(key);
@@ -229,11 +250,11 @@ export class ShalomService implements CourierAdapter {
     }
     let found: ShalomLookup | null;
     if (cached) {
-      found = await this.lookupCached(cached.oseId, by, opts.maxWaitMs);
+      found = await this.lookupCached(cached.oseId, by, opts.maxWaitMs, opts.userId);
       if (found) this.guides.touch(key);
       else this.guides.markGone(key);
     } else {
-      found = await this.lookup(by, opts.maxWaitMs);
+      found = await this.lookup(by, opts.maxWaitMs, opts.userId);
       if (!found) {
         this.guides.markMissing(key);
         return null;
@@ -259,7 +280,7 @@ export class ShalomService implements CourierAdapter {
   }
 
   /** Rastreo por guía + clave. `null` = Shalom no tiene esa guía con esa clave. */
-  async track(query: TrackQuery, opts: { maxWaitMs?: number } = {}): Promise<TrackingResult | null> {
+  async track(query: TrackQuery, opts: { maxWaitMs?: number; userId?: string } = {}): Promise<TrackingResult | null> {
     return (await this.trackGuide(query, opts))?.tracking ?? null;
   }
 
@@ -269,13 +290,13 @@ export class ShalomService implements CourierAdapter {
    * al ritmo que admite Shalom (20 guías: ~1 min). Cada una espera su turno hasta
    * BATCH_MAX_WAIT_MS, no los 20 s de un rastreo suelto.
    */
-  async trackBatch(queries: TrackQuery[]): Promise<Array<TrackingResult | null>> {
+  async trackBatch(queries: TrackQuery[], userId?: string): Promise<Array<TrackingResult | null>> {
     const results: Array<TrackingResult | null> = new Array(queries.length).fill(null);
     let next = 0;
     const worker = async () => {
       while (next < queries.length) {
         const i = next++;
-        results[i] = await this.track(queries[i], { maxWaitMs: BATCH_MAX_WAIT_MS });
+        results[i] = await this.track(queries[i], { maxWaitMs: BATCH_MAX_WAIT_MS, userId });
       }
     };
     const lanes = Math.max(1, Math.min(this.config.shalom.captcha.poolSize, queries.length));

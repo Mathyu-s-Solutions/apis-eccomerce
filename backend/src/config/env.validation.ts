@@ -62,6 +62,10 @@ export const envSchema = z.object({
   SHALOM_TRACK_PER_MINUTE: z.coerce.number().int().min(1).max(60).default(15),
   // Guía con la que la página de estado prueba el rastreo de Shalom: "numero:clave" o un
   // ose_id. Sin ella, se usa la última guía que alguien rastreó.
+  // Cuenta de Shalom Pro de la plataforma para rastrear (desde el 30-nov-2026 Shalom pide login):
+  // la usan los clientes sin cuenta de Shalom Pro conectada y la página de estado.
+  SHALOM_TRACKING_EMAIL: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
+  SHALOM_TRACKING_PASSWORD: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
   SHALOM_STATUS_GUIDE: z.preprocess((v) => (v === '' ? undefined : v), z.string().regex(/^\d+(:\w+)?$/).optional()),
 
   // Llave con la que se cifran en la BD las claves SOL y los certificados de los

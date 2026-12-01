@@ -5,6 +5,7 @@ import { ShalomController } from './shalom.controller';
 import { ShalomService } from './shalom.service';
 import { ShalomWebClient } from './shalom-web.client';
 import { ShalomGuideCache } from './shalom-guide-cache';
+import { ShalomTrackingAuth } from './shalom-tracking-auth';
 import { ShalomProClient } from './pro/shalom-pro.client';
 import { ShalomProController } from './pro/shalom-pro.controller';
 import { ShalomProService } from './pro/shalom-pro.service';
@@ -16,6 +17,8 @@ import { ShalomProService } from './pro/shalom-pro.service';
     ShalomService,
     ShalomWebClient,
     ShalomGuideCache,
+    // Sesión de Shalom Pro para rastrear (Shalom la exige desde el 30-nov-2026).
+    ShalomTrackingAuth,
     // Guías con la cuenta de Shalom Pro del cliente (credenciales cifradas).
     SecretBox,
     ShalomProClient,
