@@ -13,7 +13,7 @@ import { UpstreamError } from '../../common/errors/upstream.error';
 import { CONFIG_TOKEN, type AppConfig } from '../../config/configuration';
 import { ShalomAuthError, ShalomWebClient } from './shalom-web.client';
 import { ShalomTrackingAuth } from './shalom-tracking-auth';
-import { guideKey, ShalomGuideCache } from './shalom-guide-cache';
+import { guideKey, type GuideState, ShalomGuideCache } from './shalom-guide-cache';
 import { CAPTCHA_PROVIDER, type CaptchaProvider } from '../../common/captcha/captcha.provider';
 import { mapShalomAgency, mapShalomStatus, type ShalomSearch } from './shalom.mapper';
 
@@ -277,6 +277,14 @@ export class ShalomService implements CourierAdapter {
   async trackGuide(query: TrackQuery, opts: { maxWaitMs?: number; userId?: string } = {}): Promise<TrackedGuide | null> {
     const by = { orderNumber: query.orderNumber, orderCode: query.orderCode ?? '' };
     const key = await guideKey(by.orderNumber, by.orderCode);
+    // Con el rastreo pausado, lo que se sabe en memoria responde y lo demás es 503 al toque,
+    // sin mirar el caché de guías: una guía que esta instancia no conoce se lee de la base,
+    // y un cliente que recorre sus guías cada 5 min la tenía despierta (1-dic: 91%).
+    const now = Date.now();
+    if (this.trackingBlockedUntil > now) {
+      if (this.notFoundIn(this.guides.peek(key), now)) return null;
+      throw this.trackingBlocked(this.trackingBlockedUntil - now);
+    }
     const cached = await this.guides.find(key);
     // Shalom la encontró antes y hace poco dejó de mostrarla (entregada): 404 sin
     // preguntarle de nuevo, que cada búsqueda gasta captcha y del cupo por minuto.
@@ -311,7 +319,11 @@ export class ShalomService implements CourierAdapter {
    * trabajo que sí usa la base (p. ej. una suscripción que se reintenta cada pocos minutos).
    */
   async knownNotFound(query: TrackQuery, now = Date.now()): Promise<boolean> {
-    const state = this.guides.peek(await guideKey(query.orderNumber, query.orderCode ?? ''));
+    return this.notFoundIn(this.guides.peek(await guideKey(query.orderNumber, query.orderCode ?? '')), now);
+  }
+
+  /** Lo que se sabe de una guía dice que Shalom hace poco no la tenía (404 sin preguntarle). */
+  private notFoundIn(state: GuideState | undefined, now: number): boolean {
     if (!state) return false;
     if (state.guide) return !!state.guide.goneAt && now - state.guide.goneAt.getTime() < GONE_TTL_MS;
     return !!state.missingAt && now - state.missingAt.getTime() < MISSING_TTL_MS;

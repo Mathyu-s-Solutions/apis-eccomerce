@@ -3,7 +3,7 @@ import type { CaptchaProvider } from '../src/common/captcha/captcha.provider';
 import type { SecretBox } from '../src/common/crypto/secret-box';
 import { UpstreamError } from '../src/common/errors/upstream.error';
 import type { AppConfig } from '../src/config/configuration';
-import { ShalomGuideCache } from '../src/modules/shalom/shalom-guide-cache';
+import { guideKey, ShalomGuideCache } from '../src/modules/shalom/shalom-guide-cache';
 import { PLATFORM, ShalomTrackingAuth } from '../src/modules/shalom/shalom-tracking-auth';
 import { ShalomAuthError, type ShalomWebClient } from '../src/modules/shalom/shalom-web.client';
 import { ShalomService } from '../src/modules/shalom/shalom.service';
@@ -96,7 +96,7 @@ describe('sesión de Shalom Pro para rastrear (Shalom la exige desde el 30-nov-2
   });
 
   /** Shalom simulado para rastrear: rechaza las primeras `reject` búsquedas con 403. */
-  function tracking(s: ReturnType<typeof setup>, reject: number) {
+  function tracking(s: ReturnType<typeof setup>, reject: number, guides = new ShalomGuideCache({ enabled: false } as unknown as PrismaService)) {
     const seen: Array<{ route: string; token?: string }> = [];
     let rejectNext = reject;
     const web = {
@@ -108,7 +108,6 @@ describe('sesión de Shalom Pro para rastrear (Shalom la exige desde el 30-nov-2
           return route === 'rastrea/buscar' ? { data: { ose_id: 555 } } : { message: 'ok', data: {} };
         }),
     } as unknown as ShalomWebClient;
-    const guides = new ShalomGuideCache({ enabled: false } as unknown as PrismaService);
     return { seen, shalom: new ShalomService(web, s.captcha, s.config, guides, s.auth) };
   }
 
@@ -134,6 +133,25 @@ describe('sesión de Shalom Pro para rastrear (Shalom la exige desde el 30-nov-2
     await expect(shalom.statusByOseId('556')).rejects.toBeInstanceOf(ShalomAuthError);
     expect(s.logins).toEqual([]);
     expect(seen).toEqual([{ route: 'rastrea/buscar', token: undefined }]);
+  });
+
+  it('con el rastreo pausado, una guía que la instancia no conoce responde 503 sin leer la base; una que sabe inexistente, 404', async () => {
+    const s = setup();
+    (s.config.shalom.tracking as { login: boolean }).login = false;
+    const noDb = new Proxy({ enabled: true } as Record<string, unknown>, {
+      get(target, prop) {
+        if (prop in target) return target[prop as string];
+        if (prop === 'then' || typeof prop === 'symbol') return undefined;
+        throw new Error(`no debía tocar la base (prisma.${String(prop)})`);
+      },
+    }) as unknown as PrismaService;
+    const guides = new ShalomGuideCache(noDb);
+    const { shalom } = tracking(s, 100, guides);
+    // Shalom rechaza (por ose_id, sin caché de guías): se pausa.
+    await expect(shalom.statusByOseId('555')).rejects.toBeInstanceOf(ShalomAuthError);
+    await expect(shalom.track({ orderNumber: '12345678', orderCode: 'AB12' })).rejects.toBeInstanceOf(ShalomAuthError);
+    guides.markMissing(await guideKey('87654321', 'CD34'));
+    expect(await shalom.track({ orderNumber: '87654321', orderCode: 'CD34' })).toBeNull();
   });
 
   it('si Shalom no deja iniciar sesión con la cuenta de la plataforma, pausa: no reintenta el login en cada consulta', async () => {
