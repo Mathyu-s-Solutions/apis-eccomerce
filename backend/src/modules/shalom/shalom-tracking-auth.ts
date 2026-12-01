@@ -51,18 +51,18 @@ export class ShalomTrackingAuth {
     @Optional() private readonly secrets?: SecretBox,
   ) {}
 
-  /** Token para rastrear en nombre de `userId` (o de la plataforma). */
-  async token(userId?: string, now = Date.now()): Promise<{ key: string; token: string }> {
+  /** Token para rastrear en nombre de `userId` (o de la plataforma). `fresh`: se acaba de iniciar sesión. */
+  async token(userId?: string, now = Date.now()): Promise<{ key: string; token: string; fresh: boolean }> {
     const userKey = userId ? `user:${userId}` : null;
     if (userKey) {
       const hit = this.cached(userKey, now);
-      if (hit) return { key: userKey, token: hit };
+      if (hit) return { key: userKey, token: hit, fresh: false };
       if ((this.skip.get(userId!) ?? 0) <= now) {
         const creds = await this.clientCredentials(userId!);
         if (!creds) this.skip.set(userId!, now + SKIP_MS);
         else {
           try {
-            return { key: userKey, token: await this.login(creds) };
+            return { key: userKey, token: await this.login(creds), fresh: true };
           } catch (err) {
             // Su cuenta no entra (cambió la contraseña): rastrea con la de la plataforma.
             if (!(err instanceof ShalomAuthError) && !(err instanceof UpstreamError && err.getStatus() === 400)) throw err;
@@ -80,7 +80,8 @@ export class ShalomTrackingAuth {
         { status: 503 },
       );
     }
-    return { key: PLATFORM, token: this.cached(PLATFORM, now) ?? (await this.login(platform)) };
+    const cached = this.cached(PLATFORM, now);
+    return cached ? { key: PLATFORM, token: cached, fresh: false } : { key: PLATFORM, token: await this.login(platform), fresh: true };
   }
 
   /** Shalom rechazó el token: el próximo rastreo vuelve a iniciar sesión. */

@@ -1,4 +1,4 @@
-import { BadRequestException, Inject, Injectable, Optional } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type {
   Agency,
   CourierAdapter,
@@ -31,6 +31,12 @@ export const GONE_TTL_MS = 6 * HOUR;
  * y clave en el comprobante, cuando Shalom ya la registró, pero por si tarda en aparecer.
  */
 export const MISSING_TTL_MS = 2 * HOUR;
+/**
+ * Si Shalom rechaza el rastreo aun con una sesión recién iniciada, no se insiste por este
+ * tiempo: cada intento inicia sesión con la cuenta de Shalom Pro de un cliente (la que usa
+ * para crear guías) y gasta captchas. Pasó el 30-nov-2026: su propia web tampoco rastreaba.
+ */
+export const TRACKING_BLOCK_MS = 15 * 60_000;
 const byName = (a: Place, b: Place) => a.name.localeCompare(b.name, 'es');
 
 /** Una guía buscada y sus estados, leídos en la misma sesión de Shalom. */
@@ -71,6 +77,7 @@ const num = (v: unknown): number | null => (v === null || v === undefined || v =
 @Injectable()
 export class ShalomService implements CourierAdapter {
   readonly carrier = 'shalom' as const;
+  private readonly logger = new Logger(ShalomService.name);
   private readonly agenciesCache = new TtlCache<Agency[]>(6 * HOUR);
   private readonly placesCache = new TtlCache<Place[]>(24 * HOUR);
   // Un minuto por ose_id: el que consulta seguido la misma guía no gasta un captcha cada vez.
@@ -148,19 +155,36 @@ export class ShalomService implements CourierAdapter {
    * nuevo y reintenta una vez.
    * `null` = Shalom no tiene esa guía (con esa clave, o con ese ose_id).
    */
-  private async lookup(by: LookupBy, maxWaitMs?: number, userId?: string): Promise<ShalomLookup | null> {
+  private async lookup(by: LookupBy, maxWaitMs?: number, userId?: string, now = Date.now()): Promise<ShalomLookup | null> {
+    if (this.trackingBlockedUntil > now) throw this.trackingBlocked(this.trackingBlockedUntil - now);
     // Primero el turno (Shalom corta pasadas ~20 búsquedas por minuto): si no hay, el 503
     // sale sin gastar captcha. Luego el token, y recién la sesión: dura 120 s.
     await this.web.trackSlot(maxWaitMs);
-    for (let attempt = 0; ; attempt++) {
+    for (;;) {
       const auth = this.auth ? await this.auth.token(userId) : null;
       try {
         return await this.search(by, auth ? { 'x-auth-token': auth.token } : {});
       } catch (err) {
-        if (!(err instanceof ShalomAuthError) || !auth || attempt > 0) throw err;
-        this.auth!.invalidate(auth.key);
+        if (!(err instanceof ShalomAuthError)) throw err;
+        // Un token guardado pudo vencer: se inicia sesión de nuevo, una vez.
+        if (auth && !auth.fresh) {
+          this.auth!.invalidate(auth.key);
+          continue;
+        }
+        // Ni con sesión recién iniciada: Shalom no deja rastrear. No se insiste por un rato.
+        this.trackingBlockedUntil = Date.now() + TRACKING_BLOCK_MS;
+        this.logger.warn(`Shalom rechaza el rastreo aun con sesión de Shalom Pro (${err.message}): se pausa ${TRACKING_BLOCK_MS / 60_000} min.`);
+        throw this.trackingBlocked(TRACKING_BLOCK_MS);
       }
     }
+  }
+
+  /** Hasta cuándo no se intenta rastrear (Shalom rechazó el rastreo con sesión recién iniciada). */
+  private trackingBlockedUntil = 0;
+
+  private trackingBlocked(ms: number): ShalomAuthError {
+    const s = Math.max(1, Math.ceil(ms / 1000));
+    return new ShalomAuthError('/rastrea/buscar', 403, `Shalom no está permitiendo rastrear guías en este momento (también falla en su web). Reintenta en ${Math.ceil(s / 60)} min.`, s);
   }
 
   private async search(by: LookupBy, headers: Record<string, string>): Promise<ShalomLookup | null> {

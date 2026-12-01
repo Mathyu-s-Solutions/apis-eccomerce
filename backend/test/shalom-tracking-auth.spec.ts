@@ -49,9 +49,8 @@ function setup(opts: { platform?: boolean; accounts?: Record<string, Array<{ ref
 describe('sesión de Shalom Pro para rastrear (Shalom la exige desde el 30-nov-2026)', () => {
   it('el cliente rastrea con su cuenta de Shalom Pro; el token queda en memoria', async () => {
     const { auth, logins, dbReads } = setup({ accounts: { u1: [{ ref: 'tienda-2', email: 'otra@tienda.pe', password: 'x' }, { ref: 'default', email: 'diego@tienda.pe', password: 'clave-diego' }] } });
-    const first = await auth.token('u1');
-    expect(first).toEqual({ key: 'user:u1', token: 'tok-diego@tienda.pe-1' });
-    expect(await auth.token('u1')).toEqual(first);
+    expect(await auth.token('u1')).toEqual({ key: 'user:u1', token: 'tok-diego@tienda.pe-1', fresh: true });
+    expect(await auth.token('u1')).toEqual({ key: 'user:u1', token: 'tok-diego@tienda.pe-1', fresh: false });
     expect(logins).toEqual(['diego@tienda.pe']);
     expect(dbReads).toEqual(['u1']);
   });
@@ -96,10 +95,10 @@ describe('sesión de Shalom Pro para rastrear (Shalom la exige desde el 30-nov-2
     expect(logins).toHaveLength(1);
   });
 
-  it('el rastreo manda el token en buscar y estados; si Shalom lo rechaza, inicia sesión de nuevo y reintenta una vez', async () => {
-    const { auth, logins, config, captcha } = setup();
+  /** Shalom simulado para rastrear: rechaza las primeras `reject` búsquedas con 403. */
+  function tracking(s: ReturnType<typeof setup>, reject: number) {
     const seen: Array<{ route: string; token?: string }> = [];
-    let rejectNext = 1;
+    let rejectNext = reject;
     const web = {
       trackSlot: async () => {},
       isolated: async <T>(fn: (post: (r: string, b: unknown, h?: Record<string, string>) => Promise<unknown>) => Promise<T>) =>
@@ -110,7 +109,14 @@ describe('sesión de Shalom Pro para rastrear (Shalom la exige desde el 30-nov-2
         }),
     } as unknown as ShalomWebClient;
     const guides = new ShalomGuideCache({ enabled: false } as unknown as PrismaService);
-    const shalom = new ShalomService(web, captcha, config, guides, auth);
+    return { seen, shalom: new ShalomService(web, s.captcha, s.config, guides, s.auth) };
+  }
+
+  it('el rastreo manda el token en buscar y estados; si Shalom rechaza uno guardado, inicia sesión de nuevo y reintenta una vez', async () => {
+    const s = setup();
+    const { auth, logins } = s;
+    await auth.token(); // un token ya guardado (que Shalom dio por vencido)
+    const { seen, shalom } = tracking(s, 1);
     expect(await shalom.statusByOseId('555')).not.toBeNull();
     expect(logins).toEqual(['plataforma@mathyu.pe', 'plataforma@mathyu.pe']);
     expect(seen).toEqual([
@@ -118,5 +124,22 @@ describe('sesión de Shalom Pro para rastrear (Shalom la exige desde el 30-nov-2
       { route: 'rastrea/buscar', token: 'tok-plataforma@mathyu.pe-2' },
       { route: 'rastrea/estados', token: 'tok-plataforma@mathyu.pe-2' },
     ]);
+  });
+
+  it('si Shalom rechaza aun con sesión recién iniciada, pausa el rastreo: no vuelve a iniciar sesión ni gasta captcha', async () => {
+    const s = setup({ accounts: { u1: [{ ref: 'default', email: 'diego@tienda.pe', password: 'clave-diego' }] } });
+    const { seen, shalom } = tracking(s, 100);
+    const first = await shalom.track({ orderNumber: '12345678', orderCode: 'AB12' }, { userId: 'u1' }).catch((e) => e);
+    expect(first).toBeInstanceOf(ShalomAuthError);
+    expect(first.getStatus()).toBe(503);
+    expect(first.getResponse().detail.retryAfterSeconds).toBe(15 * 60);
+    expect(s.logins).toEqual(['diego@tienda.pe']);
+    expect(seen).toHaveLength(1);
+    // Las siguientes fallan al toque: sin login, sin captcha, sin llamar a Shalom.
+    for (const userId of ['u1', undefined]) {
+      await expect(shalom.track({ orderNumber: '87654321', orderCode: 'CD34' }, { userId })).rejects.toBeInstanceOf(ShalomAuthError);
+    }
+    expect(s.logins).toEqual(['diego@tienda.pe']);
+    expect(seen).toHaveLength(1);
   });
 });
