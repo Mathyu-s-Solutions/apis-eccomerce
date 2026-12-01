@@ -92,7 +92,10 @@ export class PlaywrightCaptchaProvider
     await this.ensureBrowser();
     const slot = await this.acquireSlot(site);
     try {
-      await this.ensureFresh(slot);
+      const navigated = await this.ensureFresh(slot);
+      // Tras una navegación fresca, espera un momento antes de pedir el token.
+      // reCAPTCHA acumula señales de comportamiento durante el dwell time.
+      if (navigated) await new Promise<void>((r) => setTimeout(r, 1200));
       const { siteKey, enterprise } = this.spec(site);
       const token = await slot.page.evaluate(
         ({ action, fallback, enterprise, timeoutMs }) =>
@@ -150,10 +153,40 @@ export class PlaywrightCaptchaProvider
     this.logger.log(`Lanzando Chromium (headless=${captcha.headless}, pool=${captcha.poolSize})`);
     this.browser = await chromium.launch({
       headless: captcha.headless,
-      // En contenedores /dev/shm es chico; Chromium usa /tmp en su lugar.
-      args: ['--disable-dev-shm-usage'],
+      args: [
+        // En contenedores /dev/shm es chico; Chromium usa /tmp en su lugar.
+        '--disable-dev-shm-usage',
+        // Elimina la bandera de automatización que detecta reCAPTCHA.
+        '--disable-blink-features=AutomationControlled',
+        // Resolución de escritorio real (headless por defecto usa 800×600).
+        '--window-size=1920,1080',
+      ],
     });
-    this.context = await this.browser.newContext({ userAgent: UA, locale: 'es-PE' });
+    this.context = await this.browser.newContext({
+      userAgent: UA,
+      locale: 'es-PE',
+      timezoneId: 'America/Lima',
+      viewport: { width: 1920, height: 1080 },
+    });
+    // Parchea los indicadores de automatización más detectados por reCAPTCHA.
+    await this.context.addInitScript(() => {
+      // webdriver = true es la señal más obvia; quitarla es lo más impactante.
+      Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+      // Chrome real siempre tiene window.chrome; headless no lo inyecta.
+      (globalThis as unknown as Record<string, unknown>).chrome = { runtime: {}, loadTimes: () => null, csi: () => null, app: {} };
+      // Headless tiene 0 plugins; un escritorio real tiene varios.
+      const fakePlugins = [
+        { name: 'Chrome PDF Plugin', filename: 'internal-pdf-viewer', description: 'Portable Document Format' },
+        { name: 'Chrome PDF Viewer', filename: 'mhjfbmdgcfjbbpaeojofohoefgiehjai', description: '' },
+        { name: 'Native Client', filename: 'internal-nacl-plugin', description: '' },
+      ];
+      Object.defineProperty(navigator, 'plugins', {
+        get: () => Object.assign(fakePlugins, { item: (i: number) => fakePlugins[i], namedItem: () => null, refresh: () => null }),
+      });
+      // Hardwaremu y memoria de un equipo de escritorio típico.
+      Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 8 });
+      Object.defineProperty(navigator, 'deviceMemory', { get: () => 8 });
+    });
     this.slots = [];
     for (let i = 0; i < captcha.poolSize; i++) {
       const page = await this.context.newPage();
@@ -197,12 +230,15 @@ export class PlaywrightCaptchaProvider
       });
   }
 
-  private async ensureFresh(slot: Slot): Promise<void> {
+  /** Renavega si la página está obsoleta o cerrada. Devuelve true si navegó. */
+  private async ensureFresh(slot: Slot): Promise<boolean> {
     const stale = Date.now() - slot.navigatedAt > this.config.shalom.captcha.pageTtlMs;
     if (stale || slot.page.isClosed()) {
       await this.navigate(slot.page, slot.site);
       slot.navigatedAt = Date.now();
+      return true;
     }
+    return false;
   }
 
   /** Semáforo simple: espera a que se libere un slot del pool de ese sitio. */
