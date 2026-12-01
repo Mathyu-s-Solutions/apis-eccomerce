@@ -1,8 +1,8 @@
-import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, HttpCode, HttpStatus, Param, Post, Put, Query, Res } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, HttpCode, HttpStatus, Inject, Param, Post, Put, Query, Res } from '@nestjs/common';
 import { ApiBody, ApiOperation, ApiProduces, ApiQuery, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import type { FastifyReply } from 'fastify';
-import type { ApiKeyRecord } from '../../../auth/api-key.store';
+import { API_KEY_STORE, type ApiKeyRecord, type ApiKeyStore } from '../../../auth/api-key.store';
 import { Cost } from '../../../auth/cost.decorator';
 import { CurrentKey } from '../../../auth/current-key.decorator';
 import { ForProduct } from '../../../auth/product.decorator';
@@ -63,7 +63,15 @@ function oseIdOf(raw: string): string {
 @ForProduct('shalom')
 @Controller('shalom')
 export class ShalomProController {
-  constructor(private readonly pro: ShalomProService) {}
+  constructor(
+    private readonly pro: ShalomProService,
+    @Inject(API_KEY_STORE) private readonly keys: ApiKeyStore,
+  ) {}
+
+  /** Cuentas que admite su plan, con la key releída (estas rutas igual usan la base). */
+  private async accountsLimit(key: ApiKeyRecord): Promise<number> {
+    return proAccountsLimit(await this.keys.refreshRecord(key));
+  }
 
   @Put('pro/account')
   @Cost(0)
@@ -76,8 +84,8 @@ export class ShalomProController {
       'Las guías salen a nombre del titular de esa cuenta (remitente). Si cambias la contraseña en Shalom, vuelve a llamar a este endpoint.',
   })
   @ApiBody(ACCOUNT_BODY)
-  connect(@CurrentKey() key: ApiKeyRecord, @Body(new ZodValidationPipe(ShalomProAccountSchema)) dto: ShalomProAccountDto) {
-    return this.pro.connect(ownerOf(key), dto, DEFAULT_PRO_ACCOUNT, proAccountsLimit(key));
+  async connect(@CurrentKey() key: ApiKeyRecord, @Body(new ZodValidationPipe(ShalomProAccountSchema)) dto: ShalomProAccountDto) {
+    return this.pro.connect(ownerOf(key), dto, DEFAULT_PRO_ACCOUNT, await this.accountsLimit(key));
   }
 
   @Get('pro/account')
@@ -116,12 +124,12 @@ export class ShalomProController {
       'Volver a llamarlo con el mismo identificador reemplaza esa cuenta. `default` es la de PUT /pro/account.',
   })
   @ApiBody(ACCOUNT_BODY)
-  connectNamed(
+  async connectNamed(
     @CurrentKey() key: ApiKeyRecord,
     @Param('account') account: string,
     @Body(new ZodValidationPipe(ShalomProAccountSchema)) dto: ShalomProAccountDto,
   ) {
-    return this.pro.connect(ownerOf(key), dto, accountOf(account), proAccountsLimit(key));
+    return this.pro.connect(ownerOf(key), dto, accountOf(account), await this.accountsLimit(key));
   }
 
   @Get('pro/accounts/:account')
@@ -163,7 +171,7 @@ export class ShalomProController {
     @Body(new ZodValidationPipe(ShalomShipmentSchema)) dto: ShalomShipmentDto,
     @Query(new ZodValidationPipe(RawQuerySchema)) query: RawQueryDto,
   ) {
-    return withRaw(await this.pro.createShipment(ownerOf(key), dto, proAccountsLimit(key)), query.raw);
+    return withRaw(await this.pro.createShipment(ownerOf(key), dto, await this.accountsLimit(key)), query.raw);
   }
 
   @Get('shipments/:oseId/label')

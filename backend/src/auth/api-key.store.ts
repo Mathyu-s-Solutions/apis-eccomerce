@@ -38,13 +38,23 @@ export interface ApiKeyUsage {
  * su plan (ver plan-quota.ts).
  */
 export abstract class ApiKeyStore {
-  /** Busca por la key en claro (internamente compara su hash). */
-  abstract findByKey(rawKey: string): Promise<ApiKeyRecord | null>;
+  /**
+   * Busca por la key en claro (internamente compara su hash). Puede venir de memoria;
+   * `fresh` la relee de la base (p. ej. antes de rechazarla).
+   */
+  abstract findByKey(rawKey: string, opts?: { fresh?: boolean }): Promise<ApiKeyRecord | null>;
   /** Suma uso de forma atómica. Lanza 429 si excede el límite. */
   abstract consume(record: ApiKeyRecord, units: number, product?: Product): Promise<ApiKeyUsage>;
   /** Devuelve unidades consumidas (p. ej. si la operación falló). */
   abstract refund(record: ApiKeyRecord, units: number, product?: Product): Promise<void>;
   abstract usage(record: ApiKeyRecord, product?: Product): Promise<ApiKeyUsage>;
+  /**
+   * La key releída de la base (sus planes pueden haber cambiado desde que se guardó en
+   * memoria). Para decisiones por plan en rutas que igual usan la base.
+   */
+  async refreshRecord(record: ApiKeyRecord): Promise<ApiKeyRecord> {
+    return record;
+  }
 }
 
 export const API_KEY_STORE = Symbol('API_KEY_STORE');

@@ -41,6 +41,7 @@ describe.skipIf(!url)('webhooks y suscripciones (Postgres)', () => {
   let shalomDown: Error | null = null;
   const olva = { track: async (q: { orderNumber: string }) => state.get(q.orderNumber) ?? null } as unknown as OlvaService;
   const shalom = {
+    knownNotFound: async () => false,
     trackGuide: async (q: { orderNumber: string }) => {
       const tracking = state.get(q.orderNumber);
       return tracking ? { oseId: `ose-${q.orderNumber}`, tracking } : null;

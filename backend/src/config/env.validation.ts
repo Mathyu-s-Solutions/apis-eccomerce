@@ -88,6 +88,13 @@ export const envSchema = z.object({
   // Quiénes reciben las alertas de la página de estado (un servicio caído y cuando vuelve),
   // separados por ";". Sin ella, EMAIL_REPLY_TO.
   ADMIN_EMAILS: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
+
+  // Aviso al admin antes de que Neon agote las horas de cómputo del mes (la API se cae sin la
+  // base). Sin NEON_API_KEY no se revisa. Una API key de Neon con acceso al proyecto.
+  NEON_API_KEY: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
+  NEON_PROJECT_ID: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
+  // CU-hora del mes en el plan de Neon (Free: 100 por proyecto).
+  NEON_COMPUTE_QUOTA_HOURS: z.coerce.number().positive().default(100),
 });
 
 export type Env = z.infer<typeof envSchema>;

@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { extractApiKey } from '../../auth/api-key.guard';
 import { API_KEY_STORE, type ApiKeyStore } from '../../auth/api-key.store';
+import type { Prisma } from '../../../generated/prisma';
+import { DeferredWrites } from '../../prisma/deferred-writes';
 import { PrismaService } from '../../prisma/prisma.service';
 import { logProps } from './request-log.props';
 
@@ -17,6 +19,8 @@ export const RETENTION_DAYS = 30;
 export const MAX_PER_KEY = { minute: 60, day: 2_000 };
 export const MAX_PER_DAY = 5_000;
 const MAX_ERROR = 300;
+/** Filas esperando en memoria si la base no responde por un buen rato: las más viejas se descartan. */
+const MAX_BUFFER = 10_000;
 
 const PRODUCT_RE = /^\/v1\/(shalom|olva|sunat)(\/|$)/;
 
@@ -32,17 +36,26 @@ function maskPath(path: string): string {
  *
  * Ve todas las respuestas (es un hook de Fastify): también las que frenan el límite por
  * minuto o una key de otra API antes de llegar al controller.
+ *
+ * Las filas se juntan en memoria y se escriben en el tick (DeferredWrites): una por request
+ * despertaba Neon cada vez. El panel las ve con hasta 30 min de retraso.
  */
 @Injectable()
 export class RequestLogService {
   private readonly logger = new Logger(RequestLogService.name);
   private readonly perKey = new Map<string, { minute: number; perMinute: number; perDay: number }>();
   private total = { day: 0, count: 0 };
+  private rows: Prisma.ApiRequestCreateManyInput[] = [];
 
   constructor(
     private readonly prisma: PrismaService,
     @Inject(API_KEY_STORE) private readonly store: ApiKeyStore,
-  ) {}
+    @Optional() deferred?: DeferredWrites,
+  ) {
+    if (prisma.enabled) {
+      deferred?.register({ name: 'registro de requests', pending: () => this.rows.length, flush: () => this.flush() });
+    }
+  }
 
   /** Se engancha antes de que Nest registre las rutas (main.ts, antes de listen). */
   attach(fastify: FastifyInstance): void {
@@ -76,21 +89,40 @@ export class RequestLogService {
     }
 
     const route = req.routeOptions?.url;
-    await this.prisma.apiRequest.create({
-      data: {
-        userId: key.userId,
-        apiKeyId: key.id,
-        keyPrefix: key.prefix,
-        product: props.product ?? PRODUCT_RE.exec(path)?.[1] ?? null,
-        method: req.method,
-        route: route ?? maskPath(path),
-        status,
-        durationMs: Math.round(reply.elapsedTime),
-        units: status < 400 ? (props.units ?? 0) : 0,
-        error: status >= 400 && props.error ? props.error.message.slice(0, MAX_ERROR) : null,
-        upstream: status >= 400 ? (props.error?.upstream ?? null) : null,
-      },
+    if (this.rows.length >= MAX_BUFFER) this.rows.shift();
+    this.rows.push({
+      userId: key.userId,
+      apiKeyId: key.id,
+      keyPrefix: key.prefix,
+      product: props.product ?? PRODUCT_RE.exec(path)?.[1] ?? null,
+      method: req.method,
+      route: route ?? maskPath(path),
+      status,
+      durationMs: Math.round(reply.elapsedTime),
+      units: status < 400 ? (props.units ?? 0) : 0,
+      error: status >= 400 && props.error ? props.error.message.slice(0, MAX_ERROR) : null,
+      upstream: status >= 400 ? (props.error?.upstream ?? null) : null,
+      createdAt: new Date(now),
     });
+  }
+
+  /** Filas aún sin escribir. */
+  pending(): number {
+    return this.rows.length;
+  }
+
+  /** Escribe las filas juntadas (lo llama DeferredWrites). Si falla, vuelven a la cola. */
+  async flush(): Promise<void> {
+    const rows = this.rows;
+    this.rows = [];
+    for (let i = 0; i < rows.length; i += 500) {
+      try {
+        await this.prisma.apiRequest.createMany({ data: rows.slice(i, i + 500) });
+      } catch (err) {
+        this.rows = [...rows.slice(i), ...this.rows].slice(-MAX_BUFFER);
+        throw err;
+      }
+    }
   }
 
   /** Borra lo de más de 30 días (lo llama el worker). */

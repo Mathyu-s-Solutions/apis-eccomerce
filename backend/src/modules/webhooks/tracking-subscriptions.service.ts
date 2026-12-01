@@ -1,7 +1,7 @@
-import { ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import type { TrackingSubscription } from '../../../generated/prisma';
 import { PrismaService } from '../../prisma/prisma.service';
-import type { ApiKeyRecord } from '../../auth/api-key.store';
+import { API_KEY_STORE, type ApiKeyRecord, type ApiKeyStore } from '../../auth/api-key.store';
 import { quotaScope } from '../../auth/plan-quota';
 import { ShipmentStatus, type TrackingResult } from '../../common/courier/tracking.model';
 import { UpstreamError } from '../../common/errors/upstream.error';
@@ -28,6 +28,11 @@ const MAX_AGE_MS = 60 * 24 * 60 * MIN;
 const MAX_FAILURES = 20;
 /** Guías vigiladas a la vez por cuenta y API. */
 export const MAX_ACTIVE = { free: 5, paid: 1000 };
+
+const NOT_FOUND: Record<Courier, string> = {
+  shalom: 'No se encontró la guía con esa clave en Shalom.',
+  olva: 'No se encontró la guía en Olva con ese año de emisión.',
+};
 
 /** Estado + último evento: si cambia, hay aviso. */
 export function fingerprint(t: TrackingResult): string {
@@ -67,6 +72,7 @@ export class TrackingSubscriptionsService {
     private readonly shalom: ShalomService,
     private readonly olva: OlvaService,
     private readonly webhooks: WebhooksService,
+    @Optional() @Inject(API_KEY_STORE) private readonly keys?: ApiKeyStore,
   ) {}
 
   /** Webhooks y suscripciones son de una cuenta del portal. */
@@ -79,13 +85,21 @@ export class TrackingSubscriptionsService {
 
   async subscribe(record: ApiKeyRecord, courier: Courier, guide: { orderNumber: string; orderCode?: string }) {
     const userId = TrackingSubscriptionsService.ownerOf(record);
+    // Una guía que Shalom acaba de decir que no está: 404 sin ir a la base (hay clientes que
+    // reintentan cada pocos minutos, y cada consulta despertaría Neon).
+    if (courier === 'shalom' && (await this.shalom.knownNotFound(guide))) throw new NotFoundException(NOT_FOUND.shalom);
     const existing = await this.prisma.trackingSubscription.findUnique({
       where: { userId_product_orderNumber: { userId, product: courier, orderNumber: guide.orderNumber } },
     });
     if (!existing?.active) {
-      const scope = quotaScope(record, courier);
-      const max = scope.kind === 'plan' && scope.plan !== 'free' ? MAX_ACTIVE.paid : MAX_ACTIVE.free;
+      const maxFor = (r: ApiKeyRecord) => {
+        const scope = quotaScope(r, courier);
+        return scope.kind === 'plan' && scope.plan !== 'free' ? MAX_ACTIVE.paid : MAX_ACTIVE.free;
+      };
+      let max = maxFor(record);
       const active = await this.prisma.trackingSubscription.count({ where: { userId, product: courier, active: true } });
+      // La key puede venir de memoria con el plan de antes: se relee antes de rechazar.
+      if (active >= max && this.keys) max = maxFor(await this.keys.refreshRecord(record));
       if (active >= max) {
         throw new ConflictException(`Ya vigilas ${active} guías de ${courier} (máximo ${max} con tu plan). Quita alguna o sube de plan.`);
       }
@@ -96,12 +110,12 @@ export class TrackingSubscriptionsService {
     let upstreamRef: string | null = null;
     if (courier === 'shalom') {
       const found = await this.shalom.trackGuide(guide);
-      if (!found) throw new NotFoundException('No se encontró la guía con esa clave en Shalom.');
+      if (!found) throw new NotFoundException(NOT_FOUND.shalom);
       upstreamRef = found.oseId;
       tracking = found.tracking;
     } else {
       tracking = await this.olva.track(guide);
-      if (!tracking) throw new NotFoundException('No se encontró la guía en Olva con ese año de emisión.');
+      if (!tracking) throw new NotFoundException(NOT_FOUND.olva);
     }
 
     const now = new Date();

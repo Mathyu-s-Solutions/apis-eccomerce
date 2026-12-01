@@ -1,24 +1,16 @@
-import {
-  Inject,
-  Injectable,
-  Logger,
-  type OnModuleDestroy,
-  type OnModuleInit,
-} from '@nestjs/common';
+import { Inject, Injectable, type OnApplicationShutdown } from '@nestjs/common';
 import { PrismaClient } from '../../generated/prisma';
 import { CONFIG_TOKEN, type AppConfig } from '../config/configuration';
 
 /**
- * Cliente Prisma gestionado por Nest. Solo conecta si hay DATABASE_URL, así la
+ * Cliente Prisma gestionado por Nest. Solo se usa si hay DATABASE_URL, así la
  * app sigue arrancando sin BD (store de API keys en memoria).
+ *
+ * No conecta al arrancar: conecta en la primera consulta. Cada conexión despierta Neon
+ * (5 min encendido como mínimo), y una instancia nueva de Cloud Run no siempre la necesita.
  */
 @Injectable()
-export class PrismaService
-  extends PrismaClient
-  implements OnModuleInit, OnModuleDestroy
-{
-  private readonly logger = new Logger(PrismaService.name);
-
+export class PrismaService extends PrismaClient implements OnApplicationShutdown {
   constructor(@Inject(CONFIG_TOKEN) private readonly config: AppConfig) {
     super(
       config.auth.databaseUrl
@@ -31,13 +23,8 @@ export class PrismaService
     return !!this.config.auth.databaseUrl;
   }
 
-  async onModuleInit(): Promise<void> {
-    if (!this.enabled) return;
-    await this.$connect();
-    this.logger.log('Conectado a Postgres');
-  }
-
-  async onModuleDestroy(): Promise<void> {
+  /** Después de las escrituras diferidas (DeferredWrites, en beforeApplicationShutdown). */
+  async onApplicationShutdown(): Promise<void> {
     if (this.enabled) await this.$disconnect();
   }
 }

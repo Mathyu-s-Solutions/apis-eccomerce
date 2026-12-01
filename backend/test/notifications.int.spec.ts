@@ -44,7 +44,7 @@ describe.skipIf(!url)('avisos por correo (Postgres)', () => {
     });
 
   beforeAll(async () => {
-    await prisma.onModuleInit();
+    await prisma.$connect();
   });
 
   beforeEach(() => {
@@ -62,7 +62,7 @@ describe.skipIf(!url)('avisos por correo (Postgres)', () => {
     await prisma.sentEmail.deleteMany({ where: { OR: refs.map((id) => ({ key: { contains: id } })) } });
     await prisma.sunatCompany.deleteMany({ where: { userId: { in: ids } } });
     await prisma.user.deleteMany({ where: { id: { in: ids } } });
-    await prisma.onModuleDestroy();
+    await prisma.onApplicationShutdown();
   });
 
   describe('cuota', () => {

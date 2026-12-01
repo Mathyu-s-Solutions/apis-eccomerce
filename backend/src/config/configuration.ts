@@ -41,6 +41,12 @@ export interface AppConfig {
     recaptchaSiteKey: string;
   };
   publicUrl?: string;
+  /** Consumo de Neon (aviso antes de agotar el mes). */
+  neon: {
+    apiKey?: string;
+    projectId?: string;
+    computeQuotaHours: number;
+  };
   sunat: {
     secretsKey?: string;
     timeoutMs: number;
@@ -103,6 +109,11 @@ export function buildConfig(env: Env): AppConfig {
       recaptchaSiteKey: env.OLVA_RECAPTCHA_SITEKEY,
     },
     publicUrl: env.PUBLIC_API_URL?.replace(/\/+$/, ''),
+    neon: {
+      apiKey: env.NEON_API_KEY?.trim(),
+      projectId: env.NEON_PROJECT_ID,
+      computeQuotaHours: env.NEON_COMPUTE_QUOTA_HOURS,
+    },
     sunat: {
       secretsKey: env.SUNAT_SECRETS_KEY,
       timeoutMs: env.SUNAT_TIMEOUT_MS,

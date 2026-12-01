@@ -8,17 +8,20 @@ import { WebhooksService } from './webhooks.service';
 import { DocumentsService } from '../sunat/documents.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { StatusService } from '../status/status.service';
+import { NeonUsageMonitor } from '../status/neon-usage';
 import { RequestLogService } from '../../common/request-log/request-log.service';
+import { DeferredWrites } from '../../prisma/deferred-writes';
 
 /**
  * Worker: lo llama Cloud Scheduler cada 30 minutos (a la :00 y :30) con `x-cron-secret` (job `tracking-tick`).
  * No más seguido: cada tick despierta Neon, que en el plan gratis sigue encendido 5 min
- * después; cada 10 min se comía las 100 CU-h del mes. A la :00 y :30 coincide además con
- * el job de un cliente que consulta a esa hora: la base despierta una vez para los dos.
- * Revisa las guías que tocan, manda los webhooks pendientes, reintenta los
- * comprobantes que SUNAT dejó sin responder, manda los avisos por correo
- * (cuota, webhook caído, certificado de SUNAT por vencer), corre los chequeos
- * de la página de estado y poda el registro de requests.
+ * después; cada 10 min se comía las 100 CU-h del mes.
+ * Primero escribe lo que las requests juntaron en memoria (cuota, registro de requests, guías
+ * de Shalom: ver DeferredWrites), que espera a que el tick despierte la base. Después revisa
+ * las guías que tocan, manda los webhooks pendientes, reintenta los comprobantes que SUNAT
+ * dejó sin responder, manda los avisos por correo (cuota, webhook caído, certificado de SUNAT
+ * por vencer, consumo de Neon), corre los chequeos de la página de estado y poda el registro
+ * de requests.
  */
 @ApiExcludeController()
 @Public()
@@ -32,6 +35,8 @@ export class CronController {
     private readonly notifications: NotificationsService,
     private readonly status: StatusService,
     private readonly requestLog: RequestLogService,
+    private readonly deferred: DeferredWrites,
+    private readonly neon: NeonUsageMonitor,
   ) {}
 
   @Post('tick')
@@ -43,6 +48,8 @@ export class CronController {
     const b = Buffer.from(expected);
     if (a.length !== b.length || !timingSafeEqual(a, b)) throw new UnauthorizedException();
 
+    // Lo juntado en memoria desde el último tick, y relee las keys (revocadas, planes nuevos).
+    await this.deferred.flush({ refresh: true });
     // En paralelo con el resto (esperas a servicios externos: ~25 s, hasta ~1.5 min si el
     // rastreo de Shalom no responde). Avisa al admin si algo se cayó o volvió. No lanza.
     const status = this.status.runChecks();
@@ -53,6 +60,8 @@ export class CronController {
     const notifications = await this.notifications.runDue();
     // El registro de requests del panel de admin guarda 30 días.
     const requestLog = await this.requestLog.prune().catch(() => -1);
-    return { tracking, deliveries, sunat, notifications, requestLog, status: await status };
+    // Aviso al admin si Neon va a agotar las horas del mes. No lanza.
+    const neon = await this.neon.check();
+    return { tracking, deliveries, sunat, notifications, requestLog, neon, status: await status };
   }
 }

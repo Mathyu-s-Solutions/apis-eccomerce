@@ -246,6 +246,18 @@ export class ShalomService implements CourierAdapter {
     return found && { oseId: found.oseId, tracking: ShalomService.toResult(found, query.orderNumber) };
   }
 
+  /**
+   * Shalom ya dijo hace poco que esta guía no está (nunca la encontró, o dejó de mostrarla), sin
+   * ir a la base: lo que trackGuide respondería 404 sin preguntarle. Para rechazar antes de
+   * trabajo que sí usa la base (p. ej. una suscripción que se reintenta cada pocos minutos).
+   */
+  async knownNotFound(query: TrackQuery, now = Date.now()): Promise<boolean> {
+    const state = this.guides.peek(await guideKey(query.orderNumber, query.orderCode ?? ''));
+    if (!state) return false;
+    if (state.guide) return !!state.guide.goneAt && now - state.guide.goneAt.getTime() < GONE_TTL_MS;
+    return !!state.missingAt && now - state.missingAt.getTime() < MISSING_TTL_MS;
+  }
+
   /** Rastreo por guía + clave. `null` = Shalom no tiene esa guía con esa clave. */
   async track(query: TrackQuery, opts: { maxWaitMs?: number } = {}): Promise<TrackingResult | null> {
     return (await this.trackGuide(query, opts))?.tracking ?? null;

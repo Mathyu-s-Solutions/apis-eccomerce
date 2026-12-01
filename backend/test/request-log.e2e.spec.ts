@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppModule } from '../src/app.module';
 import { AllExceptionsFilter } from '../src/common/filters/all-exceptions.filter';
 import { RequestLogService } from '../src/common/request-log/request-log.service';
+import { DeferredWrites } from '../src/prisma/deferred-writes';
 import { PrismaService } from '../src/prisma/prisma.service';
 
 /**
@@ -17,8 +18,12 @@ describe('registro de requests (app completa)', () => {
   let app: NestFastifyApplication;
 
   const wait = async (n: number) => {
-    // El registro no se espera en la respuesta: se le da un momento.
-    for (let i = 0; i < 50 && rows.length < n; i++) await new Promise((r) => setTimeout(r, 10));
+    // El registro no se espera en la respuesta y se escribe de a varias filas (en el tick).
+    for (let i = 0; i < 50; i++) {
+      await app.get(DeferredWrites).flush();
+      if (rows.length >= n) return;
+      await new Promise((r) => setTimeout(r, 10));
+    }
   };
 
   beforeAll(async () => {
@@ -26,7 +31,12 @@ describe('registro de requests (app completa)', () => {
     process.env.LOG_LEVEL = 'silent';
     delete process.env.DATABASE_URL;
     const prisma = new Proxy(
-      { enabled: true, apiRequest: { create: async ({ data }: { data: Record<string, unknown> }) => rows.push(data) }, $connect: async () => {}, $disconnect: async () => {} },
+      {
+        enabled: true,
+        apiRequest: { createMany: async ({ data }: { data: Array<Record<string, unknown>> }) => ({ count: rows.push(...data) }) },
+        $connect: async () => {},
+        $disconnect: async () => {},
+      },
       {
         get(target, prop) {
           if (prop in target) return target[prop as keyof typeof target];
