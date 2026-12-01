@@ -48,7 +48,10 @@ export const envSchema = z.object({
   SHALOM_RECAPTCHA_SITEKEY: z
     .string()
     .default('6LeGp5EtAAAAADF5427odqjDKEoxPudnerojGTt2'),
-  SHALOM_CAPTCHA_PROVIDER: z.enum(['none', 'playwright']).default('none'),
+  SHALOM_CAPTCHA_PROVIDER: z.enum(['none', 'playwright', 'remote']).default('none'),
+  // URL del servicio remoto de captcha (captcha-service.mjs). Solo para SHALOM_CAPTCHA_PROVIDER=remote.
+  SHALOM_CAPTCHA_REMOTE_URL: z.preprocess((v) => (v === '' ? undefined : v), z.string().url().optional()),
+  SHALOM_CAPTCHA_REMOTE_SECRET: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
   SHALOM_CAPTCHA_HEADLESS: z
     .enum(['true', 'false'])
     .default('true')

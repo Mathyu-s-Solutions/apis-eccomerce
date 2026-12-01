@@ -69,6 +69,8 @@ export interface AppConfig {
       navTimeoutMs: number;
       tokenTimeoutMs: number;
       pageTtlMs: number;
+      remoteUrl?: string;
+      remoteSecret?: string;
     };
   };
 }
@@ -135,6 +137,8 @@ export function buildConfig(env: Env): AppConfig {
         navTimeoutMs: env.SHALOM_CAPTCHA_NAV_TIMEOUT_MS,
         tokenTimeoutMs: env.SHALOM_CAPTCHA_TOKEN_TIMEOUT_MS,
         pageTtlMs: env.SHALOM_CAPTCHA_PAGE_TTL_MS,
+        remoteUrl: env.SHALOM_CAPTCHA_REMOTE_URL,
+        remoteSecret: env.SHALOM_CAPTCHA_REMOTE_SECRET,
       },
     },
   };
