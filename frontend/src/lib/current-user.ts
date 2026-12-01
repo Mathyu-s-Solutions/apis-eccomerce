@@ -25,11 +25,21 @@ export function isAdminEmail(email: string): boolean {
 /**
  * Usuario autenticado (o null). El rol admin sale del DB o de ADMIN_EMAILS. Una sola
  * consulta por request aunque lo pidan el layout, el header y la página.
+ *
+ * Si la base no responde (p. ej. Neon suspendida por agotar las horas del mes), se trata
+ * como sin sesión: así la web pública y la página de estado cargan igual, en vez de un 500
+ * en todas las páginas por el header.
  */
 export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   const session = await getSession();
   if (!session?.userId) return null;
-  const user = await prisma.user.findUnique({ where: { id: session.userId } });
+  let user;
+  try {
+    user = await prisma.user.findUnique({ where: { id: session.userId } });
+  } catch (err) {
+    console.error('No se pudo leer el usuario de la sesión (¿la base no responde?):', err);
+    return null;
+  }
   if (!user) return null;
   const isAdmin = user.role === 'admin' || isAdminEmail(user.email);
   return {
