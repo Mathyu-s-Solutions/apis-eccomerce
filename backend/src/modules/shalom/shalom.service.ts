@@ -12,6 +12,7 @@ import { departmentId, provinceId } from '../../common/courier/locations';
 import { UpstreamError } from '../../common/errors/upstream.error';
 import { CONFIG_TOKEN, type AppConfig } from '../../config/configuration';
 import { ShalomAuthError, ShalomWebClient } from './shalom-web.client';
+import { ShalomBrowserTracker } from './shalom-browser-tracker';
 import { ShalomTrackingAuth } from './shalom-tracking-auth';
 import { guideKey, type GuideState, ShalomGuideCache } from './shalom-guide-cache';
 import { CAPTCHA_PROVIDER, type CaptchaProvider } from '../../common/captcha/captcha.provider';
@@ -117,6 +118,7 @@ export class ShalomService implements CourierAdapter {
     private readonly guides: ShalomGuideCache,
     @Optional() private readonly auth?: ShalomTrackingAuth,
     @Optional() private readonly pro?: ShalomProService,
+    @Optional() private readonly browser?: ShalomBrowserTracker,
   ) {}
 
   /** Todas las agencias (sin captcha, con caché de 6 h). */
@@ -229,6 +231,14 @@ export class ShalomService implements CourierAdapter {
   }
 
   private async search(by: LookupBy, userId: string | undefined, login: TrackingLogin): Promise<ShalomLookup | null> {
+    // Modo navegador: rastreo arbitrario por número + clave con patchright (pasa el reCAPTCHA v3).
+    // Maneja su propia sesión; el rastreo por ose_id (la página pública no lo expone) sigue por fetch.
+    if (this.browser?.enabled && !('oseId' in by)) {
+      login.done = true;
+      const found = await this.browser.lookup(by);
+      if (found) this.lastFoundAt = Date.now();
+      return found;
+    }
     const recaptchaToken = await this.captcha.getToken('rastrea_buscar');
     const auth = this.auth;
     const found = await this.web.isolated(

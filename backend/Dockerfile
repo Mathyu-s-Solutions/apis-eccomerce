@@ -41,9 +41,10 @@ RUN apt-get update \
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 # Solo producción y sin scripts (el cliente Prisma viene ya generado del build).
-# Solo el headless shell de Chromium: es lo que usa chromium.launch({ headless: true }).
+# Chromium completo (no solo el headless shell): patchright lo lanza en modo headless-nuevo para
+# el rastreo sigiloso (SHALOM_TRACKING_MODE=browser); el headless shell delata la automatización.
 RUN pnpm install --prod --frozen-lockfile --ignore-scripts \
- && pnpm exec playwright install --with-deps --only-shell chromium \
+ && pnpm exec playwright install --with-deps chromium \
  && npm rm -g pnpm \
  && rm -rf /root/.cache /root/.local/share/pnpm /var/lib/apt/lists/* /tmp/*
 

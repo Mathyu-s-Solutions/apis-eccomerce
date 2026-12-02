@@ -4,6 +4,7 @@ import { SecretBox } from '../../common/crypto/secret-box';
 import { ShalomController } from './shalom.controller';
 import { ShalomService } from './shalom.service';
 import { ShalomWebClient } from './shalom-web.client';
+import { ShalomBrowserTracker } from './shalom-browser-tracker';
 import { ShalomGuideCache } from './shalom-guide-cache';
 import { ShalomTrackingAuth } from './shalom-tracking-auth';
 import { ShalomProClient } from './pro/shalom-pro.client';
@@ -16,6 +17,8 @@ import { ShalomProService } from './pro/shalom-pro.service';
   providers: [
     ShalomService,
     ShalomWebClient,
+    // Rastreo arbitrario con navegador sigiloso (patchright), cuando SHALOM_TRACKING_MODE=browser.
+    ShalomBrowserTracker,
     ShalomGuideCache,
     // Sesión de Shalom Pro para rastrear (Shalom la exige desde el 30-nov-2026).
     ShalomTrackingAuth,

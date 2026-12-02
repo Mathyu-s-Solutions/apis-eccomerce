@@ -78,6 +78,10 @@ export const envSchema = z.object({
   // rechazaba el captcha del login. Encenderlo solo cuando la prueba
   // scripts/probes/shalom-tracking-login-probe.mjs pase.
   SHALOM_TRACKING_LOGIN: z.preprocess((v) => v === 'true' || v === '1', z.boolean()).default(false),
+  // 'browser': rastreo arbitrario con patchright headless por la IP peruana (pasa el reCAPTCHA v3).
+  // 'api' (defecto): fetch + token de servicio (hoy bloqueado por el captcha). Las guías creadas por
+  // la API se rastrean antes con la cuenta Pro en ambos modos.
+  SHALOM_TRACKING_MODE: z.enum(['api', 'browser']).default('api'),
   SHALOM_TRACKING_EMAIL: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
   SHALOM_TRACKING_PASSWORD: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
   SHALOM_STATUS_GUIDE: z.preprocess((v) => (v === '' ? undefined : v), z.string().regex(/^\d+(:\w+)?$/).optional()),

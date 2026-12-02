@@ -65,6 +65,8 @@ export interface AppConfig {
     webProxyUrl?: string;
     /** Cuenta de Shalom Pro de la plataforma para rastrear (ver ShalomTrackingAuth). */
     tracking: { login: boolean; email?: string; password?: string };
+    /** Cómo rastrea el público arbitrario: 'browser' (patchright) o 'api' (fetch + token). */
+    trackingMode: Env['SHALOM_TRACKING_MODE'];
     captcha: {
       headless: boolean;
       poolSize: number;
@@ -136,6 +138,7 @@ export function buildConfig(env: Env): AppConfig {
       trackPerMinute: env.SHALOM_TRACK_PER_MINUTE,
       webProxyUrl: env.SHALOM_WEB_PROXY_URL,
       tracking: { login: env.SHALOM_TRACKING_LOGIN, email: env.SHALOM_TRACKING_EMAIL?.trim(), password: env.SHALOM_TRACKING_PASSWORD },
+      trackingMode: env.SHALOM_TRACKING_MODE,
       captcha: {
         headless: env.SHALOM_CAPTCHA_HEADLESS,
         poolSize: env.SHALOM_CAPTCHA_POOL_SIZE,

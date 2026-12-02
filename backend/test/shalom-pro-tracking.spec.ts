@@ -177,3 +177,28 @@ describe('rastreo con el rastreo público de Shalom bloqueado', () => {
     expect(await shalom.track(guide, { userId: 'u1' })).toMatchObject({ source: 'shalom-pro' });
   });
 });
+
+describe('rastreo arbitrario en modo navegador (patchright)', () => {
+  function setup() {
+    let webUsed = false;
+    const asked: unknown[] = [];
+    const web = { trackSlot: async () => {}, isolated: async () => { webUsed = true; return null; } } as unknown as ShalomWebClient;
+    const captcha = { getToken: async () => { webUsed = true; return 'tok'; } } as unknown as CaptchaProvider;
+    const config = { shalom: { tracking: { login: false }, trackingMode: 'browser', captcha: { poolSize: 1 } } } as unknown as AppConfig;
+    const guides = new ShalomGuideCache({ enabled: false } as unknown as PrismaService);
+    const browser = {
+      enabled: true,
+      lookup: async (by: unknown) => { asked.push(by); return { oseId: '7001', search: { estado: 'EN TRANSITO' } as never, message: 'En tránsito', data: {} }; },
+    };
+    const shalom = new ShalomService(web, captcha, config, guides, undefined, undefined, browser as never);
+    return { shalom, asked, webUsed: () => webUsed };
+  }
+
+  it('la guía arbitraria por número+clave se rastrea con el navegador, no con el captcha/web', async () => {
+    const { shalom, asked, webUsed } = setup();
+    const r = await shalom.track({ orderNumber: '12345678', orderCode: 'AB12' });
+    expect(r).not.toBeNull();
+    expect(asked).toEqual([{ orderNumber: '12345678', orderCode: 'AB12' }]);
+    expect(webUsed()).toBe(false);
+  });
+});
