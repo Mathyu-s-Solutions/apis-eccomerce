@@ -25,6 +25,7 @@ import { ShalomProService } from './pro/shalom-pro.service';
     ShalomProService,
   ],
   // El cliente web también lo usa el chequeo de la página de estado.
-  exports: [ShalomService, ShalomWebClient],
+  // ShalomProService lo usa el cron para mantener vivas las sesiones.
+  exports: [ShalomService, ShalomWebClient, ShalomProService],
 })
 export class ShalomModule {}

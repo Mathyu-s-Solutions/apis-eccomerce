@@ -3,6 +3,7 @@ import { Controller, Headers, HttpCode, HttpStatus, Inject, NotFoundException, P
 import { ApiExcludeController } from '@nestjs/swagger';
 import { CONFIG_TOKEN, type AppConfig } from '../../config/configuration';
 import { Public } from '../../auth/public.decorator';
+import { ShalomProService } from '../shalom/pro/shalom-pro.service';
 import { TrackingSubscriptionsService } from './tracking-subscriptions.service';
 import { WebhooksService } from './webhooks.service';
 import { DocumentsService } from '../sunat/documents.service';
@@ -37,6 +38,7 @@ export class CronController {
     private readonly requestLog: RequestLogService,
     private readonly deferred: DeferredWrites,
     private readonly neon: NeonUsageMonitor,
+    private readonly shalomPro: ShalomProService,
   ) {}
 
   @Post('tick')
@@ -62,6 +64,8 @@ export class CronController {
     const requestLog = await this.requestLog.prune().catch(() => -1);
     // Aviso al admin si Neon va a agotar las horas del mes. No lanza.
     const neon = await this.neon.check();
-    return { tracking, deliveries, sunat, notifications, requestLog, neon, status: await status };
+    // Mantiene vivas las sesiones de Shalom Pro (rolling session ~1 h). No lanza.
+    const keepAlive = await this.shalomPro.keepAliveSessions().catch(() => null);
+    return { tracking, deliveries, sunat, notifications, requestLog, neon, status: await status, keepAlive };
   }
 }

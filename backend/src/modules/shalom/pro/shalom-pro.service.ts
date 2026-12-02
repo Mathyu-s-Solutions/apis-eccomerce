@@ -602,7 +602,10 @@ export class ShalomProService {
   private async withSession<T>(account: ShalomProAccount, fn: (jar: CookieJar) => Promise<T>): Promise<T> {
     const jar = this.cached(account) ?? this.restore(account) ?? (await this.login(account));
     try {
-      return await fn(jar);
+      const result = await fn(jar);
+      // Shalom Pro renueva las cookies (rolling session) en cada request; persist para cold starts.
+      void this.saveSession(account, jar);
+      return result;
     } catch (err) {
       if (!(err instanceof ShalomProSessionExpired)) throw err;
     }
@@ -641,9 +644,7 @@ export class ShalomProService {
         throw err;
       }
       this.sessions.set(key, { jar, stamp: account.password });
-      await this.prisma.shalomProAccount
-        .update({ where: { userId_ref: { userId, ref } }, data: { session: this.seal(jar) } })
-        .catch((err) => this.logger.warn(`No se guardó la sesión de Shalom Pro de ${key}: ${String(err)}`));
+      await this.saveSession({ userId, ref }, jar);
       return jar;
     })().finally(() => this.logins.delete(key));
     this.logins.set(key, run);
@@ -660,6 +661,53 @@ export class ShalomProService {
     } catch {
       return null;
     }
+  }
+
+  // ─── Keepalive de sesiones ─────────────────────────────────────────────────
+
+  /**
+   * Renueva en BD la sesión de Shalom Pro de cada cuenta conectada haciendo un
+   * ping a /auth/me. El cron lo llama cada 30 min para evitar que la sesión
+   * (enviashalom_session, TTL rodante de ~1 h) expire entre guías.
+   */
+  async keepAliveSessions(): Promise<{ ok: number; expired: number; errors: number }> {
+    const counts = { ok: 0, expired: 0, errors: 0 };
+    if (!this.prisma.enabled) return counts;
+    const accounts = await this.prisma.shalomProAccount
+      .findMany({ select: { userId: true, ref: true, session: true } })
+      .catch((err: unknown) => {
+        this.logger.warn(`keepAliveSessions: no se leyeron las cuentas: ${String(err)}`);
+        return [] as Array<{ userId: string; ref: string; session: string | null }>;
+      });
+    await Promise.all(
+      accounts.map(async ({ userId, ref, session }) => {
+        if (!session) { counts.expired++; return; }
+        let jar: CookieJar;
+        try {
+          jar = new CookieJar(JSON.parse(this.secrets.open(session)) as Record<string, string>);
+        } catch { counts.errors++; return; }
+        try {
+          const res = await this.client.request(jar, 'GET', '/auth/me');
+          if (res.status < 300) {
+            await this.saveSession({ userId, ref }, jar);
+            counts.ok++;
+          } else {
+            counts.errors++;
+          }
+        } catch (err) {
+          if (err instanceof ShalomProSessionExpired) counts.expired++;
+          else { this.logger.warn(`keepAliveSessions ${userId}/${ref}: ${String(err)}`); counts.errors++; }
+        }
+      }),
+    );
+    this.logger.log(`keepAliveSessions: ok=${counts.ok} expired=${counts.expired} errors=${counts.errors}`);
+    return counts;
+  }
+
+  private async saveSession(account: { userId: string; ref: string }, jar: CookieJar): Promise<void> {
+    await this.prisma.shalomProAccount
+      .update({ where: { userId_ref: account }, data: { session: this.seal(jar) } })
+      .catch((err: unknown) => this.logger.warn(`No se guardó la sesión de ${account.userId}/${account.ref}: ${String(err)}`));
   }
 
   private seal(jar: CookieJar): string {
