@@ -658,7 +658,7 @@ export class ShalomProService {
     try {
       const result = await fn(jar);
       // Shalom Pro renueva las cookies (rolling session) en cada request; persist para cold starts.
-      void this.saveSession(account, jar);
+      void this.saveSession({ userId: account.userId, ref: account.ref }, jar);
       return result;
     } catch (err) {
       if (!(err instanceof ShalomProSessionExpired)) throw err;

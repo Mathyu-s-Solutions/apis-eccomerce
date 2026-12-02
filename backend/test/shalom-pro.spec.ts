@@ -202,7 +202,12 @@ function fakePro(opts: { recipientExists?: boolean; expireFirst?: string } = {})
   const shipments = new Map<string, any>();
   const history: any[] = [];
   let seq = 0;
-  const id = (where: any) => `${where.userId_ref.userId}/${where.userId_ref.ref}`;
+  const id = (where: any) => {
+    // Como Prisma: la llave compuesta solo acepta user_id y ref (otro campo es un error).
+    const extra = Object.keys(where.userId_ref).filter((k) => k !== 'userId' && k !== 'ref');
+    if (extra.length) throw new Error(`Unknown argument \`${extra[0]}\``);
+    return `${where.userId_ref.userId}/${where.userId_ref.ref}`;
+  };
   const ofUser = (userId: string) => [...rows.values()].filter((r) => r.userId === userId).sort((a, b) => a.createdAt - b.createdAt);
   const prisma = {
     enabled: true,
@@ -301,6 +306,15 @@ describe('ShalomProService', () => {
     const save = pro.calls.find((c) => c.path === '/envia_ya/service_order/save')?.body as Record<string, unknown>;
     expect(save).toMatchObject({ destinatario_uuid: 'uuid-old', remitente_telefono: '955555555', destino: '07', aereo: 1, costo: 25 });
     expect(result.securityCode).toMatch(/^\d{4}$/);
+  });
+
+  it('después de cada guía guarda en la base la sesión renovada (para otras instancias)', async () => {
+    const pro = fakePro();
+    await pro.service.connect('user-1', { email: 'a@b.pe', password: 'x' });
+    const before = pro.rows.get('user-1/default').session;
+    await pro.service.createShipment('user-1', shipment());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(pro.rows.get('user-1/default').session).not.toBe(before);
   });
 
   it('si la sesión venció, entra de nuevo y reintenta una vez', async () => {
