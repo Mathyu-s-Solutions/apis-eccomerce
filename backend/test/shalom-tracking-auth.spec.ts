@@ -43,7 +43,7 @@ function setup(opts: { platform?: boolean; accounts?: Record<string, Array<{ ref
     shalom: { tracking: opts.platform === false ? { login: true } : { login: true, email: 'plataforma@mathyu.pe', password: 'clave-plataforma' }, captcha: { poolSize: 1 } },
   } as unknown as AppConfig;
   const auth = new ShalomTrackingAuth(config, web, captcha, prisma, secrets);
-  return { auth, logins, dbReads, config, captcha };
+  return { auth, logins, dbReads, config, captcha, web };
 }
 
 describe('sesión de Shalom Pro para rastrear (Shalom la exige desde el 30-nov-2026)', () => {
@@ -95,34 +95,77 @@ describe('sesión de Shalom Pro para rastrear (Shalom la exige desde el 30-nov-2
     expect(logins).toHaveLength(1);
   });
 
-  /** Shalom simulado para rastrear: rechaza las primeras `reject` búsquedas con 403. */
+  type Post = (r: string, b: Record<string, string>, h?: Record<string, string>) => Promise<unknown>;
+
+  /**
+   * Shalom simulado para rastrear: rechaza las próximas `reject` búsquedas con 403. `isolated` hace
+   * lo que el real: reutiliza la sesión; al abrir una nueva inicia sesión en ella (el mismo `post`)
+   * y manda su token en cada llamada; si Shalom rechaza (o el login falla), la descarta.
+   */
   function tracking(s: ReturnType<typeof setup>, reject: number, guides = new ShalomGuideCache({ enabled: false } as unknown as PrismaService)) {
     const seen: Array<{ route: string; token?: string }> = [];
-    let rejectNext = reject;
+    const state = { rejectNext: reject, open: false, headers: {} as Record<string, string> };
+    const post: Post = async (route, body, headers) => {
+      if (route === 'pro/login') return s.web.post(route, body);
+      seen.push({ route, token: headers?.['x-auth-token'] });
+      if (route === 'rastrea/buscar' && state.rejectNext-- > 0) throw new ShalomAuthError('/rastrea/buscar', 403);
+      return route === 'rastrea/buscar' ? { data: { ose_id: 555 } } : { message: 'ok', data: {} };
+    };
     const web = {
       trackSlot: async () => {},
-      isolated: async <T>(fn: (post: (r: string, b: unknown, h?: Record<string, string>) => Promise<unknown>) => Promise<T>) =>
-        fn(async (route, _body, headers) => {
-          seen.push({ route, token: headers?.['x-auth-token'] });
-          if (route === 'rastrea/buscar' && rejectNext-- > 0) throw new ShalomAuthError('/rastrea/buscar', 403);
-          return route === 'rastrea/buscar' ? { data: { ose_id: 555 } } : { message: 'ok', data: {} };
-        }),
+      isolated: async <T>(fn: (post: Post) => Promise<T>, loginFn?: (post: Post) => Promise<Record<string, string>>) => {
+        if (!state.open) {
+          state.open = true;
+          state.headers = {};
+          if (loginFn) {
+            try {
+              state.headers = await loginFn(post);
+            } catch (err) {
+              state.open = false;
+              throw err;
+            }
+          }
+        }
+        const h = state.headers;
+        try {
+          return await fn((route, body, extra) => post(route, body, { ...h, ...extra }));
+        } catch (err) {
+          if (err instanceof ShalomAuthError) state.open = false;
+          throw err;
+        }
+      },
     } as unknown as ShalomWebClient;
-    return { seen, shalom: new ShalomService(web, s.captcha, s.config, guides, s.auth) };
+    return { seen, state, shalom: new ShalomService(web, s.captcha, s.config, guides, s.auth) };
   }
 
-  it('el rastreo manda el token en buscar y estados; si Shalom rechaza uno guardado, inicia sesión de nuevo y reintenta una vez', async () => {
+  it('el login va en la misma sesión que buscar y estados; si Shalom rechaza una sesión reutilizada, entra en otra y reintenta una vez', async () => {
     const s = setup();
-    const { auth, logins } = s;
-    await auth.token(); // un token ya guardado (que Shalom dio por vencido)
-    const { seen, shalom } = tracking(s, 1);
+    const { seen, state, shalom } = tracking(s, 0);
     expect(await shalom.statusByOseId('555')).not.toBeNull();
-    expect(logins).toEqual(['plataforma@mathyu.pe', 'plataforma@mathyu.pe']);
+    // La segunda consulta reutiliza la sesión (sin login); Shalom ya no la acepta.
+    state.rejectNext = 1;
+    expect(await shalom.statusByOseId('556')).not.toBeNull();
+    expect(s.logins).toEqual(['plataforma@mathyu.pe', 'plataforma@mathyu.pe']);
     expect(seen).toEqual([
+      { route: 'rastrea/buscar', token: 'tok-plataforma@mathyu.pe-1' },
+      { route: 'rastrea/estados', token: 'tok-plataforma@mathyu.pe-1' },
       { route: 'rastrea/buscar', token: 'tok-plataforma@mathyu.pe-1' },
       { route: 'rastrea/buscar', token: 'tok-plataforma@mathyu.pe-2' },
       { route: 'rastrea/estados', token: 'tok-plataforma@mathyu.pe-2' },
     ]);
+  });
+
+  it('si la cuenta del cliente no entra, rastrea con la de la plataforma (en la misma sesión) sin pausar ni volver a mirar la base', async () => {
+    const s = setup({ accounts: { u3: [{ ref: 'default', email: 'diego@tienda.pe', password: 'vieja' }] } });
+    const { seen, state, shalom } = tracking(s, 0);
+    expect(await shalom.track({ orderNumber: '12345678', orderCode: 'AB12' }, { userId: 'u3' })).not.toBeNull();
+    expect(s.logins).toEqual(['diego@tienda.pe', 'plataforma@mathyu.pe']);
+    expect(seen[0]).toEqual({ route: 'rastrea/buscar', token: 'tok-plataforma@mathyu.pe-1' });
+    // Otra sesión: ya no prueba su cuenta ni lee la base (por SKIP_MS).
+    state.open = false;
+    expect(await shalom.track({ orderNumber: '87654321', orderCode: 'CD34' }, { userId: 'u3' })).not.toBeNull();
+    expect(s.logins).toEqual(['diego@tienda.pe', 'plataforma@mathyu.pe', 'plataforma@mathyu.pe']);
+    expect(s.dbReads).toEqual(['u3']);
   });
 
   it('con el login apagado rastrea sin sesión; si Shalom rechaza, también pausa', async () => {

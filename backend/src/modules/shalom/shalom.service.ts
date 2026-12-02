@@ -40,6 +40,12 @@ export const MISSING_TTL_MS = 2 * HOUR;
 export const TRACKING_BLOCK_MS = 15 * 60_000;
 const byName = (a: Place, b: Place) => a.name.localeCompare(b.name, 'es');
 
+/** Qué pasó con el login de un intento de rastreo: si se inició sesión en él y si Shalom lo rechazó. */
+interface TrackingLogin {
+  done: boolean;
+  failed: boolean;
+}
+
 /** Una guía buscada y sus estados, leídos en la misma sesión de Shalom. */
 interface ShalomLookup {
   oseId: string;
@@ -162,20 +168,25 @@ export class ShalomService implements CourierAdapter {
     // sale sin gastar captcha. El login y el rastreo van en la misma sesión aislada (mismo
     // sessionKey): Shalom valida que la sesión del login sea la del rastreo.
     await this.web.trackSlot(maxWaitMs);
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; ; attempt++) {
+      const login: TrackingLogin = { done: false, failed: false };
       try {
-        return await this.search(by, userId);
+        return await this.search(by, userId, login);
       } catch (err) {
-        if (err instanceof ShalomAuthError) {
-          // isolated() ya limpió la sesión; el segundo intento abre una nueva y vuelve a loguearse.
-          if (attempt === 0) continue;
-          throw this.pause(err);
+        if (login.failed) {
+          // Shalom no dejó iniciar sesión (captcha o contraseña rechazados): tampoco se insiste,
+          // o cada consulta volvería a intentar el login y la cuenta terminaría bloqueada.
+          if (err instanceof ShalomAuthError || (err instanceof UpstreamError && err.getStatus() === 400)) throw this.pause(err);
+          throw err;
         }
-        if (err instanceof UpstreamError && err.getStatus() === 400) throw this.pause(err);
-        throw err;
+        if (!(err instanceof ShalomAuthError)) throw err;
+        // La sesión era de antes (reutilizada) y su login pudo vencer: isolated() la descartó y el
+        // reintento abre otra e inicia sesión de nuevo, una vez.
+        if (attempt === 0 && this.auth?.enabled && !login.done) continue;
+        // Ni con sesión recién iniciada (o sin login, apagado): Shalom no deja rastrear.
+        throw this.pause(err);
       }
     }
-    throw this.pause(new Error('Tracking falló tras dos intentos'));
   }
 
   /** No se insiste por un rato: cada intento gasta captcha y, con login, la cuenta de un cliente. */
@@ -193,7 +204,7 @@ export class ShalomService implements CourierAdapter {
     return new ShalomAuthError('/rastrea/buscar', 403, `Shalom está rechazando las consultas de rastreo en este momento. Reintenta en ${Math.ceil(s / 60)} min.`, s);
   }
 
-  private async search(by: LookupBy, userId?: string): Promise<ShalomLookup | null> {
+  private async search(by: LookupBy, userId: string | undefined, login: TrackingLogin): Promise<ShalomLookup | null> {
     const recaptchaToken = await this.captcha.getToken('rastrea_buscar');
     const auth = this.auth;
     const found = await this.web.isolated(
@@ -221,7 +232,18 @@ export class ShalomService implements CourierAdapter {
         const status = await post<{ message?: string; data?: Record<string, any> }>('rastrea/estados', { ose_id: String(oseId) });
         return { oseId: String(oseId), search: found.data ?? {}, message: status?.message, data: status?.data ?? null };
       },
-      auth?.enabled ? (post) => auth.loginInSession(post, userId) : undefined,
+      // Solo cuando isolated() abre una sesión nueva (no al reutilizar una).
+      auth?.enabled
+        ? async (post) => {
+            login.done = true;
+            try {
+              return await auth.loginInSession(post, userId);
+            } catch (err) {
+              login.failed = true;
+              throw err;
+            }
+          }
+        : undefined,
     );
     if (found) this.lastFoundAt = Date.now();
     return found;

@@ -142,7 +142,13 @@ export class ShalomWebClient {
         lane.session = await this.openSession();
         if (loginFn) {
           const s = lane.session;
-          lane.loginHeaders = await loginFn((path, body, extra) => this.request(s, path, body, extra));
+          try {
+            lane.loginHeaders = await loginFn((path, body, extra) => this.request(s, path, body, extra));
+          } catch (err) {
+            // Sin login la sesión no sirve para rastrear: que la próxima abra otra (y vuelva a entrar).
+            lane.session = null;
+            throw err;
+          }
         }
       }
       const s = lane.session;

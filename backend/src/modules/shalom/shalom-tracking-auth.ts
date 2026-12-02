@@ -90,19 +90,39 @@ export class ShalomTrackingAuth {
   }
 
   /**
-   * Inicia sesión dentro de la sesión de rastreo aislada (`isolated`), usando el mismo
-   * `sessionKey` que usará el rastreo. Devuelve `{ 'x-auth-token': token }` para inyectar
-   * en las llamadas de esa sesión. Si no hay credenciales, devuelve `{}` (sin login).
+   * Inicia sesión dentro de la sesión de rastreo aislada (`isolated`), con el mismo `post` (mismo
+   * `sessionKey`) que usará el rastreo. Devuelve `{ 'x-auth-token': token }` para inyectar en las
+   * llamadas de esa sesión. Como `token()`: con la cuenta del cliente; si no tiene, o la suya no
+   * entra (cambió la contraseña), con la de la plataforma. Un cliente sin cuenta, o con una que no
+   * entra, no se vuelve a mirar en la base por SKIP_MS.
    */
-  async loginInSession(post: ShalomPost, userId?: string): Promise<Record<string, string>> {
-    const creds = await this.resolveCredentials(userId);
-    if (!creds) {
+  async loginInSession(post: ShalomPost, userId?: string, now = Date.now()): Promise<Record<string, string>> {
+    if (userId && (this.skip.get(userId) ?? 0) <= now) {
+      // Si la base no responde, rastrea con la de la plataforma sin marcarlo (se vuelve a mirar).
+      const creds = await this.clientCredentials(userId).catch(() => undefined);
+      if (creds === null) this.skip.set(userId, now + SKIP_MS);
+      if (creds) {
+        try {
+          return await this.loginWith(post, creds);
+        } catch (err) {
+          if (!(err instanceof ShalomAuthError) && !(err instanceof UpstreamError && err.getStatus() === 400)) throw err;
+          this.logger.warn(`La cuenta de Shalom Pro del cliente ${userId} no inició sesión para rastrear: ${err.message}`);
+          this.skip.set(userId, now + SKIP_MS);
+        }
+      }
+    }
+    const platform = this.platformCredentials();
+    if (!platform) {
       throw new UpstreamError(
         'shalom',
         'Shalom ahora pide iniciar sesión con una cuenta de Shalom Pro para rastrear guías: conecta la tuya con PUT /v1/shalom/pro/account.',
         { status: 503 },
       );
     }
+    return this.loginWith(post, platform);
+  }
+
+  private async loginWith(post: ShalomPost, creds: Credentials): Promise<Record<string, string>> {
     const recaptcha = await this.captcha.getToken('rastrea_login');
     const res = await post<{ data?: { token?: { access_token?: string; expires_in?: number } } }>('pro/login', {
       email: creds.email,
@@ -113,14 +133,6 @@ export class ShalomTrackingAuth {
     if (!token) throw new UpstreamError('shalom', 'Shalom no devolvió la sesión para rastrear', { status: 502 });
     this.logger.log(`Login de rastreo OK para ${creds.key}`);
     return { 'x-auth-token': token };
-  }
-
-  private async resolveCredentials(userId?: string): Promise<Credentials | null> {
-    if (userId) {
-      const client = await this.clientCredentials(userId).catch(() => null);
-      if (client) return client;
-    }
-    return this.platformCredentials();
   }
 
   /** Shalom rechazó el token: el próximo rastreo vuelve a iniciar sesión. */

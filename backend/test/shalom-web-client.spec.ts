@@ -57,6 +57,57 @@ describe('sesiones del rastreo de Shalom', () => {
     expect(shalom.sessions()).toBe(2);
   });
 
+  it('el login va en la sesión del rastreo; si falla o Shalom rechaza, la sesión se descarta y la próxima vuelve a entrar', async () => {
+    const calls: Array<{ path: string; key: string; token?: string }> = [];
+    let sessions = 0;
+    let login = 'rechaza';
+    let buscar = 'ok';
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+      const h = init.headers as Record<string, string>;
+      if (url.endsWith('/api/local/session')) {
+        sessions++;
+        return json({ csrf: `csrf-${sessions}`, expiresAt: Math.floor(Date.now() / 1000) + 120 });
+      }
+      const path = url.split('/api/v1/web/')[1];
+      calls.push({ path, key: h['x-session-key'], token: h['x-auth-token'] });
+      if (path === 'pro/login') {
+        return login === 'ok'
+          ? json({ success: true, data: { token: { access_token: `tok-${sessions}` } } })
+          : json({ success: false, message: 'Verificación de seguridad fallida' }, 400);
+      }
+      return buscar === 'ok' ? json({ success: true, data: { ose_id: 1 } }) : json({ success: false, message: 'No pudimos validar tu conexion' }, 403);
+    });
+    const web = new ShalomWebClient(config);
+    const loginFn = async (post: Parameters<Parameters<ShalomWebClient['isolated']>[0]>[0]) => {
+      const res = await post<{ data: { token: { access_token: string } } }>('pro/login', { email: 'a@b.pe' });
+      return { 'x-auth-token': res.data.token.access_token };
+    };
+    const track = () => web.isolated((post) => post('rastrea/buscar', { ose_id: '1' }), loginFn);
+
+    await expect(track()).rejects.toThrow(UpstreamError);
+    login = 'ok';
+    await track();
+    await track();
+    buscar = 'rechaza';
+    await expect(track()).rejects.toThrow(/validar tu conexion/);
+    buscar = 'ok';
+    await track();
+
+    expect(calls).toEqual([
+      // El login fallido no deja la sesión abierta sin login.
+      { path: 'pro/login', key: calls[0].key, token: undefined },
+      { path: 'pro/login', key: calls[1].key, token: undefined },
+      { path: 'rastrea/buscar', key: calls[1].key, token: 'tok-2' },
+      // Reutiliza la sesión (y su login).
+      { path: 'rastrea/buscar', key: calls[1].key, token: 'tok-2' },
+      { path: 'rastrea/buscar', key: calls[1].key, token: 'tok-2' },
+      // Shalom la rechazó: otra sesión, otro login.
+      { path: 'pro/login', key: calls[5].key, token: undefined },
+      { path: 'rastrea/buscar', key: calls[5].key, token: 'tok-3' },
+    ]);
+    expect(new Set([calls[0].key, calls[1].key, calls[5].key]).size).toBe(3);
+  });
+
   it('un 429 de Shalom es un 503 que dice cuándo reintentar', async () => {
     fakeShalom(0);
     const web = new ShalomWebClient(config);
