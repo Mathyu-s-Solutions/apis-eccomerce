@@ -132,8 +132,8 @@ export class ShalomTrackingAuth {
   }
 
   private async loginWith(post: ShalomPost, creds: Credentials): Promise<Record<string, string>> {
-    // 'pro' → Surfsky navega a pro.shalom.pe/login (la página real del login) para un score mayor.
-    const recaptcha = await this.captcha.getToken('rastrea_login', 'pro');
+    // 'pro' + 'login' → Surfsky navega a pro.shalom.pe/login y usa la misma acción del formulario real.
+    const recaptcha = await this.captcha.getToken('login', 'pro');
     const res = await post<{ data?: { token?: { access_token?: string; expires_in?: number } } }>('pro/login', {
       email: creds.email,
       password: creds.password,
