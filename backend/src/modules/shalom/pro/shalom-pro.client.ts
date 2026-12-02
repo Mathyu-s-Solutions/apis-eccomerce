@@ -1,7 +1,8 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { UpstreamError } from '../../../common/errors/upstream.error';
 import { CONFIG_TOKEN, type AppConfig } from '../../../config/configuration';
 import { CAPTCHA_PROVIDER, type CaptchaProvider } from '../../../common/captcha/captcha.provider';
+import { ShalomProBrowserLogin } from './shalom-pro-browser-login';
 
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
@@ -125,14 +126,20 @@ export class ShalomProClient {
   constructor(
     @Inject(CONFIG_TOKEN) private readonly config: AppConfig,
     @Inject(CAPTCHA_PROVIDER) private readonly captcha: CaptchaProvider,
+    @Optional() private readonly browserLogin?: ShalomProBrowserLogin,
   ) {}
 
   private get base(): string {
     return this.config.shalom.proBase.replace(/\/+$/, '');
   }
 
-  /** Entra con la cuenta del cliente. Resuelve un reCAPTCHA (action login) en pro.shalom.pe. */
+  /**
+   * Entra con la cuenta del cliente. En modo navegador (SHALOM_TRACKING_MODE=browser) el login va
+   * por un navegador real sigiloso (patchright), que pasa el reCAPTCHA v3 sin un proveedor de
+   * captcha de pago; si no, se resuelve un reCAPTCHA (action login) con el proveedor configurado.
+   */
   async login(email: string, password: string): Promise<CookieJar> {
+    if (this.browserLogin?.enabled) return new CookieJar(await this.browserLogin.login(email, password));
     const jar = new CookieJar();
     await this.csrf(jar);
     const recaptchaToken = await this.captcha.getToken('login', 'pro');

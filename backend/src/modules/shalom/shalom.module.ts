@@ -8,6 +8,7 @@ import { ShalomBrowserTracker } from './shalom-browser-tracker';
 import { ShalomGuideCache } from './shalom-guide-cache';
 import { ShalomTrackingAuth } from './shalom-tracking-auth';
 import { ShalomProClient } from './pro/shalom-pro.client';
+import { ShalomProBrowserLogin } from './pro/shalom-pro-browser-login';
 import { ShalomProController } from './pro/shalom-pro.controller';
 import { ShalomProService } from './pro/shalom-pro.service';
 
@@ -25,6 +26,8 @@ import { ShalomProService } from './pro/shalom-pro.service';
     // Guías con la cuenta de Shalom Pro del cliente (credenciales cifradas).
     SecretBox,
     ShalomProClient,
+    // Login a pro.shalom.pe por navegador (patchright), sin captcha de pago, en modo navegador.
+    ShalomProBrowserLogin,
     ShalomProService,
   ],
   // El cliente web también lo usa el chequeo de la página de estado.
