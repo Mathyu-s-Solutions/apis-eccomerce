@@ -4,6 +4,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { API_KEY_STORE, type ApiKeyRecord, type ApiKeyStore } from '../../auth/api-key.store';
 import { quotaScope } from '../../auth/plan-quota';
 import { ShipmentStatus, type TrackingResult } from '../../common/courier/tracking.model';
+import { SecretBox } from '../../common/crypto/secret-box';
 import { UpstreamError } from '../../common/errors/upstream.error';
 import { ShalomService } from '../shalom/shalom.service';
 import { OlvaService } from '../olva/olva.service';
@@ -73,6 +74,7 @@ export class TrackingSubscriptionsService {
     private readonly olva: OlvaService,
     private readonly webhooks: WebhooksService,
     @Optional() @Inject(API_KEY_STORE) private readonly keys?: ApiKeyStore,
+    @Optional() private readonly secrets?: SecretBox,
   ) {}
 
   /** Webhooks y suscripciones son de una cuenta del portal. */
@@ -126,7 +128,14 @@ export class TrackingSubscriptionsService {
     const now = new Date();
     const active = !FINAL.has(tracking.status);
     const data = {
-      orderCode: courier === 'olva' ? (guide.orderCode ?? null) : null,
+      // Olva: el año, en claro. Shalom: la clave cifrada, para re-rastrear por número+clave (así el
+      // modo navegador cubre también guías ajenas; el ose_id no lo expone la web pública).
+      orderCode:
+        courier === 'olva'
+          ? (guide.orderCode ?? null)
+          : guide.orderCode && this.secrets?.available
+            ? this.secrets.seal(guide.orderCode)
+            : null,
       upstreamRef,
       status: tracking.status,
       fingerprint: fingerprint(tracking),
@@ -164,13 +173,27 @@ export class TrackingSubscriptionsService {
     return { orderNumber, active: false };
   }
 
-  /** El estado actual de una guía vigilada (Shalom: por su ose_id, un captcha). */
+  /** El estado actual de una guía vigilada. */
   private current(s: TrackingSubscription): Promise<TrackingResult | null> {
     if (s.product === 'shalom') {
+      // Con la clave guardada (cifrada), se rastrea por número+clave: el modo navegador cubre así
+      // las guías ajenas. Sin ella (suscripciones viejas, o sin SUNAT_SECRETS_KEY), por su ose_id.
+      const code = this.shalomCode(s);
+      if (code) return this.shalom.track({ orderNumber: s.orderNumber, orderCode: code }, { userId: s.userId });
       if (!s.upstreamRef) return Promise.resolve(null);
       return this.shalom.statusByOseId(s.upstreamRef, s.orderNumber, s.userId);
     }
     return this.olva.track({ orderNumber: s.orderNumber, orderCode: s.orderCode ?? undefined });
+  }
+
+  /** La clave (cifrada) de una guía de Shalom vigilada, descifrada; `null` si no se guardó o no se puede. */
+  private shalomCode(s: TrackingSubscription): string | null {
+    if (!s.orderCode || !this.secrets?.available) return null;
+    try {
+      return this.secrets.open(s.orderCode);
+    } catch {
+      return null;
+    }
   }
 
   /**

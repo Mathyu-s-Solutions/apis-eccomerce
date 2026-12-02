@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { SecretBox } from '../../common/crypto/secret-box';
 import { ShalomModule } from '../shalom/shalom.module';
 import { OlvaModule } from '../olva/olva.module';
 import { SunatModule } from '../sunat/sunat.module';
@@ -14,6 +15,7 @@ import { WebhooksService } from './webhooks.service';
 @Module({
   imports: [ShalomModule, OlvaModule, SunatModule, NotificationsModule, StatusModule],
   controllers: [WebhooksController, ShalomSubscriptionsController, OlvaSubscriptionsController, CronController],
-  providers: [WebhooksService, TrackingSubscriptionsService, WebhookSender],
+  // SecretBox: para guardar cifrada la clave de las guías de Shalom vigiladas (y rastrearlas por navegador).
+  providers: [WebhooksService, TrackingSubscriptionsService, WebhookSender, SecretBox],
 })
 export class WebhooksModule {}

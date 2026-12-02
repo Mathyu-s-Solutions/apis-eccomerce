@@ -54,6 +54,20 @@ export class ShalomBrowserTracker implements OnModuleDestroy {
     await this.close();
   }
 
+  /**
+   * Deja el navegador lanzado y con sesión iniciada (sin buscar nada), para que el próximo rastreo
+   * no arranque en frío (Chrome + login tardan ~25 s). Lo llama el cron cada tick. No lanza.
+   */
+  async warmup(): Promise<void> {
+    if (!this.enabled) return;
+    const run = this.chain.then(
+      () => this.session().then(() => undefined),
+      () => this.session().then(() => undefined),
+    );
+    this.chain = run.catch(() => undefined);
+    await run.catch((err) => this.logger.warn(`Pre-calentado del navegador falló: ${String(err)}`));
+  }
+
   /** Rastrea una guía por número + clave. `null` = Shalom no la tiene. Serializado. */
   async lookup(by: BrowserLookupBy): Promise<ShalomLookup | null> {
     const run = this.chain.then(

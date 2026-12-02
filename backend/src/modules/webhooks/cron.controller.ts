@@ -4,6 +4,7 @@ import { ApiExcludeController } from '@nestjs/swagger';
 import { CONFIG_TOKEN, type AppConfig } from '../../config/configuration';
 import { Public } from '../../auth/public.decorator';
 import { ShalomProService } from '../shalom/pro/shalom-pro.service';
+import { ShalomService } from '../shalom/shalom.service';
 import { TrackingSubscriptionsService } from './tracking-subscriptions.service';
 import { WebhooksService } from './webhooks.service';
 import { DocumentsService } from '../sunat/documents.service';
@@ -39,6 +40,7 @@ export class CronController {
     private readonly deferred: DeferredWrites,
     private readonly neon: NeonUsageMonitor,
     private readonly shalomPro: ShalomProService,
+    private readonly shalom: ShalomService,
   ) {}
 
   @Post('tick')
@@ -52,6 +54,9 @@ export class CronController {
 
     // Lo juntado en memoria desde el último tick, y relee las keys (revocadas, planes nuevos).
     await this.deferred.flush({ refresh: true });
+    // Pre-calienta el navegador de rastreo (modo navegador): lo deja logueado para que el próximo
+    // /track no arranque en frío. En paralelo con el resto; se espera al final. No lanza.
+    const warmup = this.shalom.warmupTracking().catch(() => undefined);
     // En paralelo con el resto (esperas a servicios externos: ~25 s, hasta ~1.5 min si el
     // rastreo de Shalom no responde). Avisa al admin si algo se cayó o volvió. No lanza.
     const status = this.status.runChecks();
@@ -66,6 +71,7 @@ export class CronController {
     const neon = await this.neon.check();
     // Mantiene vivas las sesiones de Shalom Pro (rolling session ~1 h). No lanza.
     const keepAlive = await this.shalomPro.keepAliveSessions().catch(() => null);
+    await warmup;
     return { tracking, deliveries, sunat, notifications, requestLog, neon, status: await status, keepAlive };
   }
 }

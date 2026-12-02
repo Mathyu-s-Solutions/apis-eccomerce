@@ -292,6 +292,14 @@ export class ShalomService implements CourierAdapter {
   }
 
   /**
+   * Pre-calienta el navegador de rastreo (modo navegador): lo deja lanzado y logueado para que el
+   * próximo /track no arranque en frío (~47 s → ~15 s). Lo llama el cron. No lanza.
+   */
+  async warmupTracking(): Promise<void> {
+    await this.browser?.warmup();
+  }
+
+  /**
    * Para la página de estado: el rastreo completo (captcha, buscar y estados), sin
    * cachés. `null` = Shalom no tiene esa guía.
    */
