@@ -9,6 +9,50 @@ export interface Plan {
   monthlyLimit: number | null; // null = ilimitado
   highlight?: boolean;
   features: string[];
+  /**
+   * Plan base más cuentas adicionales (p. ej. Plataforma + bloques de cuentas de Shalom Pro):
+   * se compra, renueva y cambia como cualquier plan, pero no tiene tarjeta propia en Precios
+   * (se ofrece en la del plan base). Ver shownPlans.
+   */
+  extraOf?: string;
+}
+
+/**
+ * Cuentas de Shalom Pro adicionales para el plan Plataforma: bloques de 10 por S/20 al mes,
+ * hasta 50 cuentas. Cada combinación es un plan (`plataforma-30`, `-40`, `-50`). Mantener en
+ * sync con PRO_ACCOUNTS_BLOCK de backend/src/modules/shalom/pro/shalom-pro.service.ts.
+ */
+export const PRO_ACCOUNTS_BLOCK = { size: 10, pricedPen: 20, base: 20, max: 50 } as const;
+
+const PLATAFORMA: Plan = {
+  id: 'plataforma',
+  name: 'Plataforma',
+  pricedPen: 49,
+  monthlyLimit: null,
+  features: [
+    'Todo lo del Básico',
+    `Hasta ${PRO_ACCOUNTS_BLOCK.base} cuentas de Shalom Pro (una por negocio)`,
+    'Eliges con qué cuenta crear cada guía',
+    `¿Más negocios? +${PRO_ACCOUNTS_BLOCK.size} cuentas por S/${PRO_ACCOUNTS_BLOCK.pricedPen}/mes, hasta ${PRO_ACCOUNTS_BLOCK.max}`,
+  ],
+};
+
+/** Plataforma 30, 40 y 50: el Plataforma con 1, 2 o 3 bloques de cuentas. */
+function plataformaWithBlocks(): Plan[] {
+  const { size, pricedPen, base, max } = PRO_ACCOUNTS_BLOCK;
+  const plans: Plan[] = [];
+  for (let accounts = base + size; accounts <= max; accounts += size) {
+    const blocks = (accounts - base) / size;
+    plans.push({
+      id: `plataforma-${accounts}`,
+      name: `Plataforma ${accounts}`,
+      pricedPen: PLATAFORMA.pricedPen + blocks * pricedPen,
+      monthlyLimit: null,
+      extraOf: PLATAFORMA.id,
+      features: ['Todo lo del Plataforma', `Hasta ${accounts} cuentas de Shalom Pro (${base} + ${blocks} ${blocks === 1 ? 'bloque' : 'bloques'} de ${size})`],
+    });
+  }
+  return plans;
 }
 
 // Planes por API. El precio es de cada API; la cuota es del plan y la comparten
@@ -19,7 +63,9 @@ export const PLANS: Record<Product, Plan[]> = {
   shalom: [
     { id: 'free', name: 'Prueba', pricedPen: 0, monthlyLimit: 20, features: ['20 consultas/mes para probar', 'Agencias sin costo', 'Soporte por correo'] },
     { id: 'basico', name: 'Básico', pricedPen: 25, monthlyLimit: null, highlight: true, features: ['Consultas ilimitadas (uso razonable)', 'Rastreo, lote, agencias y cotización', 'Webhooks de estado', 'Soporte prioritario'] },
-    { id: 'plataforma', name: 'Plataforma', pricedPen: 49, monthlyLimit: null, features: ['Todo lo del Básico', 'Hasta 20 cuentas de Shalom Pro (una por negocio)', 'Eliges con qué cuenta crear cada guía', 'Para plataformas y agencias con varios negocios'] },
+    PLATAFORMA,
+    // Antes del Empresarial: el último plan de la lista es el mayor (panel: "ya tienes el plan más alto").
+    ...plataformaWithBlocks(),
     { id: 'empresarial', name: 'Empresarial', pricedPen: 399, monthlyLimit: null, features: ['Todo lo del Plataforma', 'Hasta 100 cuentas de Shalom Pro', 'Integración a medida', 'Soporte dedicado y SLA'] },
   ],
   olva: [
@@ -52,6 +98,19 @@ export function isProduct(value: unknown): value is Product {
 
 export function getPlan(product: string, planId: string): Plan | undefined {
   return isProduct(product) ? PLANS[product].find((p) => p.id === planId) : undefined;
+}
+
+/** Los planes con tarjeta en Precios (sin las variantes con cuentas adicionales). */
+export function shownPlans(product: Product): Plan[] {
+  return PLANS[product].filter((p) => !p.extraOf);
+}
+
+/** Cuentas de Shalom Pro a la vez con un plan de Shalom (backend: proAccountsOfPlan). */
+export function proAccountsOfPlan(plan: string | undefined): number {
+  if (plan === 'empresarial') return 100;
+  if (plan === PLATAFORMA.id) return PRO_ACCOUNTS_BLOCK.base;
+  const blocks = plan ? /^plataforma-(\d+)$/.exec(plan) : null;
+  return blocks ? Math.max(PRO_ACCOUNTS_BLOCK.base, Number(blocks[1])) : 1;
 }
 
 export function freePlan(product: Product): Plan {

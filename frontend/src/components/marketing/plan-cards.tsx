@@ -1,5 +1,5 @@
 import { Check, Sparkles } from 'lucide-react';
-import { PLANS, PRODUCT_NAME, bundleListPrice, fairUse, unlimitedLabel, type Bundle, type Product } from '@/lib/plans';
+import { PRODUCT_NAME, shownPlans, bundleListPrice, fairUse, unlimitedLabel, type Bundle, type Product } from '@/lib/plans';
 import { billingHref, panelHref } from '@/lib/urls';
 import { cn, formatNumber, formatSoles } from '@/lib/utils';
 import { Card, Badge } from '@/components/ui/primitives';
@@ -10,7 +10,7 @@ const UNIT: Record<Product, string> = { shalom: 'consultas', olva: 'consultas', 
 /** Planes de una API: el precio es de esa API y la cuota la comparten todas tus keys. */
 export function PlanGrid({ product }: { product: Product }) {
   const unit = UNIT[product];
-  const plans = PLANS[product];
+  const plans = shownPlans(product);
   return (
     <>
     <div className={cn('grid gap-6 sm:grid-cols-2', plans.length === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-4')}>

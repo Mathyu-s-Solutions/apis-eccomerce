@@ -191,7 +191,7 @@ export const BRANDS: Record<BrandId, Brand> = {
       {
         title: 'Guías (Shalom Pro)',
         description:
-          'Crea guías a tu nombre con tu cuenta de pro.shalom.pe: conéctala una vez (la contraseña se guarda cifrada) y registra envíos que pagas en la agencia o paga el destinatario. Con el plan Plataforma conectas varias cuentas (una por negocio) y eliges cuál en cada guía.',
+          'Crea guías a tu nombre con tu cuenta de pro.shalom.pe: conéctala una vez (la contraseña se guarda cifrada) y registra envíos que pagas en la agencia o paga el destinatario. Con el plan Plataforma conectas hasta 20 cuentas (una por negocio) y eliges cuál en cada guía; si tienes más negocios, sumas bloques de 10 cuentas por S/20 al mes, hasta 50. Desde 51, el plan Empresarial (hasta 100).',
         endpoints: [
           { method: 'PUT', path: '/pro/account', summary: 'Conecta tu cuenta de Shalom Pro (email y password)', cost: 'gratis' },
           { method: 'GET', path: '/pro/account', summary: 'Cuenta conectada (sin la contraseña)', cost: 'gratis' },

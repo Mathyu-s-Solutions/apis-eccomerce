@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { getSite } from '@/lib/brand-server';
 import { HUB, type Site } from '@/lib/brands';
-import { PLANS } from '@/lib/plans';
+import { PLANS, shownPlans } from '@/lib/plans';
 import { jsonLd, pageMetadata, requestOrigin } from '@/lib/seo';
 import { HubLanding } from '@/components/landing/hub-landing';
 import { OlvaLanding } from '@/components/landing/olva-landing';
@@ -39,7 +39,7 @@ function structuredData(site: Site, origin: string) {
       priceCurrency: 'PEN',
       lowPrice: 0,
       highPrice: Math.max(...paid),
-      offerCount: PLANS[site.id].length,
+      offerCount: shownPlans(site.id).length,
     },
   };
 }

@@ -13,6 +13,7 @@ import {
   isProduct,
   PRODUCT_NAME,
   PRODUCTS,
+  proAccountsOfPlan,
   purchaseOf,
   type PaymentItem,
   type Product,
@@ -653,8 +654,6 @@ export function clientOption(c: ClientRow) {
 
 // ---------- Shalom Pro: cuentas conectadas e historial ----------
 
-/** Cuentas de Shalom Pro a la vez por plan (backend: PRO_ACCOUNTS_LIMIT en shalom-pro.service.ts). */
-export const PRO_ACCOUNTS_LIMIT = { base: 1, plataforma: 20, empresarial: 100 } as const;
 /** Ventana en la que se cuentan las cuentas distintas que conectó (para ver si turna negocios). */
 export const PRO_HISTORY_DAYS = 30;
 
@@ -724,6 +723,5 @@ export async function getClientShalomPro(userId: string, now = new Date()): Prom
 
 /** Cuántas cuentas de Shalom Pro puede tener conectadas a la vez con su plan de Shalom vigente. */
 export function proAccountsLimit(subs: SubView[]): number {
-  const plan = subs.find((s) => s.product === 'shalom' && s.active)?.plan;
-  return plan === 'plataforma' ? PRO_ACCOUNTS_LIMIT.plataforma : plan === 'empresarial' ? PRO_ACCOUNTS_LIMIT.empresarial : PRO_ACCOUNTS_LIMIT.base;
+  return proAccountsOfPlan(subs.find((s) => s.product === 'shalom' && s.active)?.plan);
 }

@@ -2,7 +2,7 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { ArrowRight, Check } from 'lucide-react';
 import type { Brand, BrandId } from '@/lib/brands';
-import { BUNDLES, PLANS, bundleListPrice, fairUse, PRODUCT_NAME, unlimitedLabel } from '@/lib/plans';
+import { BUNDLES, PLANS, bundleListPrice, fairUse, PRODUCT_NAME, shownPlans, unlimitedLabel } from '@/lib/plans';
 import { billingHref, panelHref } from '@/lib/urls';
 import { cn, formatNumber } from '@/lib/utils';
 import { FeatureIcon } from '@/components/marketing/icon';
@@ -175,8 +175,8 @@ export function Pricing({ brand, title }: { brand: Brand; title: string }) {
           <SectionHeading brand={brand} eyebrow="Precios en soles" title={title} />
         </Reveal>
         <Reveal>
-          <div className={cn('grid gap-[18px] pt-3 sm:grid-cols-2', PLANS[brand.id].length === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-4')}>
-            {PLANS[brand.id].map((plan) => {
+          <div className={cn('grid gap-[18px] pt-3 sm:grid-cols-2', shownPlans(brand.id).length === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-4')}>
+            {shownPlans(brand.id).map((plan) => {
               const href = plan.pricedPen === 0 ? panelHref('/register') : billingHref({ product: brand.id, plan: plan.id });
               return (
                 <div

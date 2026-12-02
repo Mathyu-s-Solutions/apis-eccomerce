@@ -19,7 +19,7 @@ import {
   ShalomShipmentSchema,
   type ShalomShipmentDto,
 } from '../dto/shalom-pro.dto';
-import { PRO_ACCOUNTS_LIMIT, PRO_SWITCH_DAYS, proAccountsLimit, proAccountsPerWindow, ShalomProService } from './shalom-pro.service';
+import { PRO_ACCOUNTS_BLOCK, PRO_ACCOUNTS_LIMIT, PRO_SWITCH_DAYS, proAccountsLimit, proAccountsPerWindow, ShalomProService } from './shalom-pro.service';
 
 const SHIPMENT_EXAMPLE = {
   origin: '220',
@@ -122,7 +122,8 @@ export class ShalomProController {
     summary: 'Conecta una cuenta de Shalom Pro con un identificador (una por negocio)',
     description:
       `\`account\` es el identificador que eliges (p. ej. el id del negocio en tu plataforma; letras, números, "_", "." o "-"). Luego lo mandas en \`account\` de POST /shipments. ` +
-      `Con el plan Plataforma puedes conectar hasta ${PRO_ACCOUNTS_LIMIT.plataforma} cuentas y con Empresarial hasta ${PRO_ACCOUNTS_LIMIT.empresarial}; con los demás planes, ${PRO_ACCOUNTS_LIMIT.base}. ` +
+      `Con el plan Plataforma puedes conectar hasta ${PRO_ACCOUNTS_LIMIT.plataforma} cuentas, y sumar bloques de ${PRO_ACCOUNTS_BLOCK.size} por S/${PRO_ACCOUNTS_BLOCK.pricedPen} al mes hasta ${PRO_ACCOUNTS_BLOCK.max}; ` +
+      `con Empresarial, hasta ${PRO_ACCOUNTS_LIMIT.empresarial}; con los demás planes, ${PRO_ACCOUNTS_LIMIT.base}. ` +
       'Volver a llamarlo con el mismo identificador reemplaza esa cuenta. `default` es la de PUT /pro/account. ' +
       `En ${PRO_SWITCH_DAYS} días puedes conectar hasta un 25% más de cuentas distintas que las de tu plan (mínimo 1 más), contando las que reemplazas.`,
   })

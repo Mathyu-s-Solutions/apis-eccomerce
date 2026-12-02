@@ -240,12 +240,35 @@ export function buildServiceOrder(i: {
  */
 export const PRO_ACCOUNTS_LIMIT = { base: 1, plataforma: 20, empresarial: 100 } as const;
 
+/**
+ * Cuentas adicionales para el plan Plataforma: bloques de 10 por S/20 al mes, hasta 50. Cada
+ * combinación es un plan (`plataforma-30`, `plataforma-40`, `plataforma-50`) que se compra y renueva
+ * como cualquier otro. Mantener en sync con PRO_ACCOUNTS_BLOCK de frontend/src/lib/plans.ts.
+ */
+export const PRO_ACCOUNTS_BLOCK = { size: 10, pricedPen: 20, max: 50 } as const;
+
+/** Cuentas de Shalom Pro a la vez con un plan de Shalom (`plataforma-N`: N cuentas). */
+export function proAccountsOfPlan(plan: string): number {
+  if (plan === 'empresarial') return PRO_ACCOUNTS_LIMIT.empresarial;
+  if (plan === 'plataforma') return PRO_ACCOUNTS_LIMIT.plataforma;
+  const blocks = /^plataforma-(\d+)$/.exec(plan);
+  if (blocks) return Math.max(PRO_ACCOUNTS_LIMIT.plataforma, Number(blocks[1]));
+  return PRO_ACCOUNTS_LIMIT.base;
+}
+
 export function proAccountsLimit(key: ApiKeyRecord, now = new Date()): number {
   const scope = quotaScope(key, 'shalom', now);
-  if (scope.kind !== 'plan') return PRO_ACCOUNTS_LIMIT.base;
-  if (scope.plan === 'empresarial') return PRO_ACCOUNTS_LIMIT.empresarial;
-  if (scope.plan === 'plataforma') return PRO_ACCOUNTS_LIMIT.plataforma;
-  return PRO_ACCOUNTS_LIMIT.base;
+  return scope.kind === 'plan' ? proAccountsOfPlan(scope.plan) : PRO_ACCOUNTS_LIMIT.base;
+}
+
+/** Cómo conectar más cuentas que las de su plan (con varias cuentas: Plataforma o Empresarial). */
+export function moreAccountsHint(limit: number): string {
+  const { size, pricedPen, max } = PRO_ACCOUNTS_BLOCK;
+  if (limit < max) {
+    return `suma ${size} cuentas más por S/${pricedPen} al mes (hasta ${max}) desde Pagos y planes en tu panel, o pasa al plan Empresarial (hasta ${PRO_ACCOUNTS_LIMIT.empresarial})`;
+  }
+  if (limit < PRO_ACCOUNTS_LIMIT.empresarial) return `pasa al plan Empresarial (hasta ${PRO_ACCOUNTS_LIMIT.empresarial} cuentas)`;
+  return 'escríbenos para ampliarlo';
 }
 
 /** Días hacia atrás en los que se cuentan las cuentas distintas que conectó un cliente. */
@@ -261,7 +284,8 @@ export function proAccountsPerWindow(limit: number): number {
 }
 
 const MULTI_ACCOUNT_HINT =
-  `Varias cuentas (una por negocio, eligiendo con cuál crear cada guía) son de los planes Plataforma (hasta ${PRO_ACCOUNTS_LIMIT.plataforma}) y Empresarial; ` +
+  `Varias cuentas (una por negocio, eligiendo con cuál crear cada guía) son de los planes Plataforma (hasta ${PRO_ACCOUNTS_LIMIT.plataforma}, ` +
+  `ampliable de ${PRO_ACCOUNTS_BLOCK.size} en ${PRO_ACCOUNTS_BLOCK.size} hasta ${PRO_ACCOUNTS_BLOCK.max}) y Empresarial; ` +
   'si no, crea otra cuenta en el panel para cada negocio.';
 
 /** Ruta con la que se conecta (o reconecta) una cuenta. */
@@ -337,7 +361,7 @@ export class ShalomProService {
       if (others.length >= limit) {
         throw new ForbiddenException(
           limit > 1
-            ? `Ya tienes ${limit} cuentas de Shalom Pro conectadas, el máximo de tu plan: desconecta alguna${limit < PRO_ACCOUNTS_LIMIT.empresarial ? ', pasa al plan Empresarial (hasta ' + PRO_ACCOUNTS_LIMIT.empresarial + ')' : ''} o escríbenos para ampliarlo.`
+            ? `Ya tienes ${limit} cuentas de Shalom Pro conectadas, el máximo de tu plan: desconecta alguna o ${moreAccountsHint(limit)}.`
             : `Tu plan permite 1 cuenta de Shalom Pro conectada y ya tienes una (para cambiarla, reconéctala con ${connectPath(others[0].ref)}). ${MULTI_ACCOUNT_HINT}`,
         );
       }
@@ -400,10 +424,9 @@ export class ShalomProService {
     this.logger.warn(`Cambio de cuenta de Shalom Pro frenado para ${userId}: ${used} cuentas distintas en ${PRO_SWITCH_DAYS} días (plan: ${limit}).`);
     throw new ForbiddenException(
       limit > 1
-        ? `Tu plan permite ${limit} cuentas de Shalom Pro y en los últimos ${PRO_SWITCH_DAYS} días ya conectaste ${used} distintas: ` +
-            (limit < PRO_ACCOUNTS_LIMIT.empresarial ? `para más negocios está el plan Empresarial (hasta ${PRO_ACCOUNTS_LIMIT.empresarial}), o escríbenos.` : 'escríbenos para ampliarlo.')
+        ? `Tu plan permite ${limit} cuentas de Shalom Pro y en los últimos ${PRO_SWITCH_DAYS} días ya conectaste ${used} distintas: para más negocios, ${moreAccountsHint(limit)}.`
         : `Tu plan permite 1 cuenta de Shalom Pro y en los últimos ${PRO_SWITCH_DAYS} días ya conectaste ${used} distintas. ` +
-            `Para crear guías de varios negocios, cada uno con su cuenta, está el plan Plataforma (hasta ${PRO_ACCOUNTS_LIMIT.plataforma}; eliges con cuál crear cada guía). ` +
+            `Para crear guías de varios negocios, cada uno con su cuenta, está el plan Plataforma (hasta ${PRO_ACCOUNTS_LIMIT.plataforma}, ampliable hasta ${PRO_ACCOUNTS_BLOCK.max}; eliges con cuál crear cada guía). ` +
             'Si cambiaste de cuenta por otro motivo, escríbenos.',
     );
   }

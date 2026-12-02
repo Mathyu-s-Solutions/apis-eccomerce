@@ -12,7 +12,9 @@ import {
   buildServiceOrder,
   generateSecurityCode,
   PRO_ACCOUNTS_LIMIT,
+  moreAccountsHint,
   proAccountsLimit,
+  proAccountsOfPlan,
   proAccountsPerWindow,
   senderOf,
   ShalomProService,
@@ -396,7 +398,7 @@ describe('ShalomProService', () => {
     await pro.service.connect('user-1', { email: 'a@b.pe', password: 'x' });
     await pro.service.connect('user-1', { email: 'otra@b.pe', password: 'y' });
     expect(pro.rows.get('user-1/default').email).toBe('otra@b.pe');
-    await expect(pro.service.connect('user-1', { email: 'c@d.pe', password: 'z' }, 'tienda-2', PRO_ACCOUNTS_LIMIT.base)).rejects.toThrow(/planes Plataforma \(hasta 20\) y Empresarial/);
+    await expect(pro.service.connect('user-1', { email: 'c@d.pe', password: 'z' }, 'tienda-2', PRO_ACCOUNTS_LIMIT.base)).rejects.toThrow(/planes Plataforma \(hasta 20, ampliable de 10 en 10 hasta 50\) y Empresarial/);
     // Se rechaza antes de entrar a Shalom (sin captcha).
     expect(pro.logins()).toBe(2);
   });
@@ -437,7 +439,7 @@ describe('ShalomProService', () => {
     for (let i = 1; i <= 20; i++) await pro.service.connect('user-1', { email: `n${i}@b.pe`, password: 'x' }, `tienda-${i}`, limit);
     // Reemplazar la cuenta de un negocio 5 veces entra en el margen; la sexta no.
     for (let i = 21; i <= 25; i++) await pro.service.connect('user-1', { email: `n${i}@b.pe`, password: 'x' }, 'tienda-1', limit);
-    await expect(pro.service.connect('user-1', { email: 'n26@b.pe', password: 'x' }, 'tienda-1', limit)).rejects.toThrow(/plan Empresarial \(hasta 100\)/);
+    await expect(pro.service.connect('user-1', { email: 'n26@b.pe', password: 'x' }, 'tienda-1', limit)).rejects.toThrow(/suma 10 cuentas más por S\/20 al mes \(hasta 50\).*plan Empresarial \(hasta 100\)/);
     // Volver a una cuenta que ya usó no suma.
     await pro.service.connect('user-1', { email: 'n1@b.pe', password: 'x' }, 'tienda-1', limit);
   });
@@ -616,5 +618,23 @@ describe('proAccountsLimit', () => {
     expect(proAccountsLimit(key({ shalom: { plan: 'basico', monthlyLimit: null, expiresAt: null } }), now)).toBe(1);
     expect(proAccountsLimit(key({ olva: { plan: 'empresarial', monthlyLimit: null, expiresAt: null } }), now)).toBe(1);
     expect(proAccountsLimit(key({}), now)).toBe(1);
+  });
+
+  it('Plataforma con bloques de 10 cuentas (plataforma-30/40/50) y qué ofrecer al llegar al tope', () => {
+    for (const n of [30, 40, 50]) expect(proAccountsLimit(key({ shalom: { plan: `plataforma-${n}`, monthlyLimit: null, expiresAt: null } }), now)).toBe(n);
+    expect(proAccountsLimit(key({ shalom: { plan: 'plataforma-30', monthlyLimit: null, expiresAt: new Date('2026-11-01') } }), now)).toBe(1);
+    expect(proAccountsOfPlan('plataforma-5')).toBe(PRO_ACCOUNTS_LIMIT.plataforma);
+    expect(proAccountsPerWindow(30)).toBe(38);
+    expect(moreAccountsHint(20)).toMatch(/suma 10 cuentas más por S\/20 al mes \(hasta 50\).*Empresarial \(hasta 100\)/);
+    expect(moreAccountsHint(40)).toMatch(/suma 10 cuentas más/);
+    expect(moreAccountsHint(50)).toBe('pasa al plan Empresarial (hasta 100 cuentas)');
+    expect(moreAccountsHint(100)).toBe('escríbenos para ampliarlo');
+  });
+
+  it('con 30 cuentas conecta la 21 a la 30 y en la 31 ofrece otro bloque', async () => {
+    const pro = fakePro();
+    const limit = proAccountsOfPlan('plataforma-30');
+    for (let i = 1; i <= 30; i++) await pro.service.connect('user-1', { email: `n${i}@b.pe`, password: 'x' }, `tienda-${i}`, limit);
+    await expect(pro.service.connect('user-1', { email: 'n31@b.pe', password: 'x' }, 'tienda-31', limit)).rejects.toThrow(/Ya tienes 30 cuentas.*suma 10 cuentas más/);
   });
 });

@@ -228,8 +228,9 @@ cuenta de Shalom Pro por negocio, cada una con el identificador que elige:
 `PUT /v1/shalom/pro/accounts/{account}` (y `GET`/`DELETE`; `GET /v1/shalom/pro/accounts`
 las lista). En `POST /v1/shalom/shipments` manda `account`; si hay una sola conectada no
 hace falta. La de `PUT /v1/shalom/pro/account` es `default`. Con Shalom Plataforma vigente
-(S/ 49, o en el Pack Plataforma con Olva, S/ 65) se pueden conectar hasta 20 y con
-Empresarial hasta 100 (`PRO_ACCOUNTS_LIMIT`); con los demás planes, 1 (se puede
+(S/ 49, o en el Pack Plataforma con Olva, S/ 65) se pueden conectar hasta 20; con bloques de 10
+cuentas por S/ 20 al mes (planes `plataforma-30`, `-40` y `-50`: S/ 69, 89 y 109), hasta 50; y con
+Empresarial hasta 100 (`PRO_ACCOUNTS_LIMIT`, `PRO_ACCOUNTS_BLOCK`); con los demás planes, 1 (se puede
 reconectar con otro correo, pero no agregar otra). Si el plan vence con varias conectadas,
 no se crean guías hasta renovarlo o desconectar las que sobran; los PDFs de guías ya
 creadas se siguen entregando.
