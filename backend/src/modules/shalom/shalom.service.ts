@@ -235,8 +235,13 @@ export class ShalomService implements CourierAdapter {
 
   private async search(by: LookupBy, userId: string | undefined, login: TrackingLogin): Promise<ShalomLookup | null> {
     // Modo navegador: rastreo arbitrario por número + clave con patchright (pasa el reCAPTCHA v3).
-    // Maneja su propia sesión; el rastreo por ose_id (la página pública no lo expone) sigue por fetch.
-    if (this.browser?.enabled && !('oseId' in by)) {
+    // Maneja su propia sesión. El rastreo por ose_id no lo expone la web pública, así que no hay
+    // forma de hacerlo por navegador: se corta acá (502) y fromPro da el mensaje (guía del cliente
+    // por su cuenta Pro, o reconectar la cuenta). No se usa ningún captcha (ya no usamos Surfsky).
+    if (this.browser?.enabled) {
+      if ('oseId' in by) {
+        throw new UpstreamError('shalom', 'El rastreo público por ose_id no está disponible (el rastreo por navegador va por número + clave).', { status: 502 });
+      }
       login.done = true;
       const found = await this.browser.lookup(by);
       if (found) this.lastFoundAt = Date.now();
