@@ -5,7 +5,7 @@ import { UpstreamError } from '../src/common/errors/upstream.error';
 import type { AppConfig } from '../src/config/configuration';
 import { guideKey, ShalomGuideCache } from '../src/modules/shalom/shalom-guide-cache';
 import { PLATFORM, ShalomTrackingAuth } from '../src/modules/shalom/shalom-tracking-auth';
-import { ShalomAuthError, type ShalomWebClient } from '../src/modules/shalom/shalom-web.client';
+import { ShalomAuthError, type ShalomPost, type ShalomWebClient } from '../src/modules/shalom/shalom-web.client';
 import { ShalomService } from '../src/modules/shalom/shalom.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
 
@@ -166,6 +166,25 @@ describe('sesión de Shalom Pro para rastrear (Shalom la exige desde el 30-nov-2
     expect(await shalom.track({ orderNumber: '87654321', orderCode: 'CD34' }, { userId: 'u3' })).not.toBeNull();
     expect(s.logins).toEqual(['diego@tienda.pe', 'plataforma@mathyu.pe', 'plataforma@mathyu.pe']);
     expect(s.dbReads).toEqual(['u3']);
+  });
+
+  it('si Shalom rechaza el captcha del login, pausa sin probar la cuenta de la plataforma ni dejar de usar la del cliente', async () => {
+    const s = setup({ accounts: { u1: [{ ref: 'default', email: 'diego@tienda.pe', password: 'clave-diego' }] } });
+    const rejectCaptcha: Post = async (_route, body) => {
+      s.logins.push(body.email);
+      throw new UpstreamError('shalom', 'Verificación de seguridad fallida.', { status: 400 });
+    };
+    (s.web as unknown as { post: Post }).post = rejectCaptcha;
+    const { seen, shalom } = tracking(s, 0);
+    const err = await shalom.track({ orderNumber: '12345678', orderCode: 'AB12' }, { userId: 'u1' }).catch((e) => e);
+    expect(err).toBeInstanceOf(ShalomAuthError);
+    expect(err.getStatus()).toBe(503);
+    expect(s.logins).toEqual(['diego@tienda.pe']);
+    expect(seen).toEqual([]);
+    // Su cuenta no queda descartada: el próximo login (pasada la pausa) vuelve a ser con la suya.
+    await expect(s.auth.loginInSession(rejectCaptcha as ShalomPost, 'u1')).rejects.toThrow(/Verificación/);
+    expect(s.logins).toEqual(['diego@tienda.pe', 'diego@tienda.pe']);
+    expect(s.dbReads).toEqual(['u1', 'u1']);
   });
 
   it('con el login apagado rastrea sin sesión; si Shalom rechaza, también pausa', async () => {

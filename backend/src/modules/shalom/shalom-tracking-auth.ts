@@ -23,6 +23,12 @@ interface Credentials {
 }
 
 /**
+ * Shalom rechazó el captcha del login ("Verificación de seguridad fallida."), no la cuenta: con
+ * la de la plataforma pasaría lo mismo, y la del cliente sigue sirviendo.
+ */
+const captchaRejected = (err: unknown): boolean => err instanceof Error && /verificaci[oó]n de seguridad/i.test(err.message);
+
+/**
  * Sesión de Shalom Pro para rastrear.
  *
  * Desde el 30-nov-2026 Shalom exige iniciar sesión con una cuenta de Shalom Pro para rastrear
@@ -106,6 +112,9 @@ export class ShalomTrackingAuth {
           return await this.loginWith(post, creds);
         } catch (err) {
           if (!(err instanceof ShalomAuthError) && !(err instanceof UpstreamError && err.getStatus() === 400)) throw err;
+          // Fue el captcha: sin probar la de la plataforma (otro captcha, mismo rechazo) ni dejar
+          // de usar la del cliente por SKIP_MS. El rastreo se pausa (ver ShalomService.lookup).
+          if (captchaRejected(err)) throw err;
           this.logger.warn(`La cuenta de Shalom Pro del cliente ${userId} no inició sesión para rastrear: ${err.message}`);
           this.skip.set(userId, now + SKIP_MS);
         }
