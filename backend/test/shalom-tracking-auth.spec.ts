@@ -22,7 +22,7 @@ function setup(opts: { platform?: boolean; accounts?: Record<string, Array<{ ref
   const web = {
     post: async (route: string, body: Record<string, string>) => {
       expect(route).toBe('pro/login');
-      expect(body.recaptcha_token).toMatch(/^captcha-login/);
+      expect(body.recaptcha_token).toMatch(/^captcha-rastrea_login/);
       logins.push(body.email);
       if (good.get(body.email) !== body.password) throw new UpstreamError('shalom', 'Credenciales incorrectas.', { status: 400 });
       return { success: true, data: { token: { access_token: `tok-${body.email}-${++n}`, expires_in: 3600 } } };
