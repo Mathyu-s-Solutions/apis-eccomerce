@@ -188,8 +188,8 @@ describe('OlvaShipmentsService', () => {
       'POST /v1/cart/cart-uuid-1/payment/tienda payment_tienda',
       'GET /v1/cart/cart-uuid-1 cart_show',
     ]);
-    // Las escrituras siempre llevan captcha.
-    expect(writes.every((c) => c.mode === undefined || c.mode === 'always')).toBe(true);
+    // Las escrituras van on-demand (Olva no exige captcha): ninguna fuerza 'always'.
+    expect(writes.every((c) => c.mode === undefined || c.mode === 'on-demand')).toBe(true);
 
     expect(olva.find('/v1/cart')?.body).toEqual({
       shipment_modality: 'package',

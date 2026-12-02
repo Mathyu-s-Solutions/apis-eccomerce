@@ -13,9 +13,12 @@ const GUEST = { grant_type: 'client_credentials', client_id: 'app_web_id', clien
 const CAPTCHA_WORDS = ['captcha', 'recaptcha', 're-captcha', 'score'];
 
 /**
- * `always`: manda X-Recaptcha-Token (escrituras, como su front).
- * `on-demand`: va sin token y solo si el servidor lo pide se reintenta con uno
- * (catálogos y consultas que hoy responden sin captcha).
+ * `on-demand` (defecto): va sin token y solo si el servidor lo pide se reintenta
+ * con uno. Hoy Olva NO exige reCAPTCHA en ninguna ruta —ni catálogos ni
+ * escrituras (crear carrito, origen, ítem, pago): se comprobó que todas
+ * responden 200 sin X-Recaptcha-Token (ver scripts/probes/olva-captcha-probe.mjs)—.
+ * `always`: manda X-Recaptcha-Token por adelantado, como su front. Sin uso hoy;
+ * se deja por si Olva reactiva la verificación.
  */
 export type CaptchaMode = 'always' | 'on-demand';
 
@@ -43,8 +46,10 @@ function mentionsCaptcha(body: unknown): boolean {
 /**
  * Cliente del registro de envíos de Olva (service-registro-envios-prod, el
  * backend de registrodeenvios.olvacourier.com). Es el flujo de invitado: token
- * `client_credentials` de 15 min, sin cuenta del cliente. Cada acción lleva un
- * reCAPTCHA Enterprise con su `action`. Ver docs/investigacion-upstreams.md §2.3.
+ * `client_credentials` de 15 min, sin cuenta del cliente. Su front manda un
+ * reCAPTCHA Enterprise por acción, pero el servidor hoy no lo exige: todo va
+ * `on-demand` (sin token) y solo se reintenta con uno si Olva lo pide. Ver
+ * docs/investigacion-upstreams.md §2.3.
  */
 @Injectable()
 export class OlvaRegistroClient {
@@ -62,14 +67,14 @@ export class OlvaRegistroClient {
   }
 
   /** Llamada que lanza UpstreamError si Olva responde error. */
-  async call<T = any>(method: string, path: string, body: unknown, action: string, mode: CaptchaMode = 'always'): Promise<T> {
+  async call<T = any>(method: string, path: string, body: unknown, action: string, mode: CaptchaMode = 'on-demand'): Promise<T> {
     const res = await this.request(method, path, body, action, mode);
     if (res.status >= 400) throw this.error(path, res);
     return res.body as T;
   }
 
   /** Como `call`, pero devuelve los 4xx (p. ej. 404 de una persona nueva) en vez de lanzarlos. */
-  async request(method: string, path: string, body: unknown, action: string, mode: CaptchaMode = 'always'): Promise<RegistroResponse> {
+  async request(method: string, path: string, body: unknown, action: string, mode: CaptchaMode = 'on-demand'): Promise<RegistroResponse> {
     let res = await this.send(method, path, body, mode === 'always' ? await this.captcha.getToken(action, 'olva') : undefined);
     // Token de acceso vencido: uno nuevo y otra vez.
     if (res.status === 401) {
