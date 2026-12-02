@@ -24,6 +24,8 @@ interface Session {
   csrf: string;
   expiresAt: number; // epoch segundos
   cookies: string[];
+  /** Proxy que abrió esta sesión: todas las llamadas de ella usan el mismo (sticky session). */
+  proxy?: ProxyAgent;
 }
 
 /** POST dentro de una sesión de Shalom. */
@@ -70,12 +72,15 @@ export class ShalomWebClient {
   private readonly blockedUntil = new Map<string, number>();
 
   private readonly proxy?: ProxyAgent;
+  /** URL base del proxy (para armar sticky sessions por isolated()). */
+  private readonly proxyUrl?: string;
 
   constructor(@Inject(CONFIG_TOKEN) private readonly config: AppConfig) {
     // Tantas como captchas a la vez: el rastreo no va más rápido que eso.
     this.lanes = Array.from({ length: Math.max(1, config.shalom.captcha?.poolSize ?? 1) }, () => ({ session: null, busy: false, loginHeaders: {} }));
     this.trackIntervalMs = 60_000 / Math.max(1, config.shalom.trackPerMinute ?? 15);
     if (config.shalom.webProxyUrl) {
+      this.proxyUrl = config.shalom.webProxyUrl;
       this.proxy = new ProxyAgent(config.shalom.webProxyUrl);
     }
   }
@@ -112,6 +117,23 @@ export class ShalomWebClient {
     return this.config.shalom.webBase;
   }
 
+  /**
+   * Crea un ProxyAgent con sticky session de DataImpulse: añade al username `__cr.pe` (IP
+   * residencial de Perú, que Shalom ve como un cliente real) y `__sid.<hex>` (misma IP de salida
+   * para todo el ID). Así openSession + login + buscar/estados de un mismo isolated() salen por la
+   * misma IP peruana. Formato documentado en dataimpulse.com/blog/sticky-vs-rotating-sessions.
+   */
+  private makeStickyProxy(): ProxyAgent | undefined {
+    if (!this.proxyUrl) return undefined;
+    try {
+      const u = new URL(this.proxyUrl);
+      u.username = `${u.username}__cr.pe__sid.${crypto.randomBytes(8).toString('hex')}`;
+      return new ProxyAgent(u.toString());
+    } catch {
+      return this.proxy;
+    }
+  }
+
   /** Vigente con margen: lo que se haga con ella (buscar + estados) cabe antes de que venza. */
   private static fresh(s: Session | null, marginS: number): s is Session {
     return !!s && Math.floor(Date.now() / 1000) < s.expiresAt - marginS;
@@ -146,7 +168,8 @@ export class ShalomWebClient {
       if (!ShalomWebClient.fresh(lane.session, 30)) {
         lane.session = null;
         lane.loginHeaders = {};
-        lane.session = await this.openSession();
+        // Sticky session: mismo proxy (misma IP de salida) para openSession + login + buscar/estados.
+        lane.session = await this.openSession(this.makeStickyProxy());
         if (loginFn) {
           const s = lane.session;
           try {
@@ -232,15 +255,15 @@ export class ShalomWebClient {
     return new UpstreamError(this.UPSTREAM, message, { cause: err });
   }
 
-  private async openSession(): Promise<Session> {
+  private async openSession(proxy = this.proxy): Promise<Session> {
     this.assertOpen(SESSION_ROUTE);
     const now = Math.floor(Date.now() / 1000);
     const sessionKey = crypto.randomBytes(32).toString('base64');
     let res: Response;
     try {
-      res = await (this.proxy ? undiciFetch : fetch)(`${this.base}${SESSION_ROUTE}`, {
+      res = await (proxy ? undiciFetch : fetch)(`${this.base}${SESSION_ROUTE}`, {
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-        dispatcher: this.proxy,
+        dispatcher: proxy,
         headers: {
           'user-agent': UA,
           'x-requested-with': 'XMLHttpRequest',
@@ -269,6 +292,7 @@ export class ShalomWebClient {
       // Shalom da 120 s.
       expiresAt: body.expiresAt ?? now + 120,
       cookies: cookies.map((c) => c.split(';')[0]),
+      proxy,
     };
   }
 
@@ -287,14 +311,15 @@ export class ShalomWebClient {
     body: Record<string, unknown>,
     extraHeaders: Record<string, string> = {},
   ): Promise<T> {
+    const proxy = s.proxy ?? this.proxy;
     const clean = path.startsWith('/') ? path : `/${path}`;
     this.assertOpen(clean);
     let res: Response;
     try {
-      res = await (this.proxy ? undiciFetch : fetch)(`${this.base}/api/v1/web${clean}`, {
+      res = await (proxy ? undiciFetch : fetch)(`${this.base}/api/v1/web${clean}`, {
         method: 'POST',
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-        dispatcher: this.proxy,
+        dispatcher: proxy,
         headers: {
           'user-agent': UA,
           'content-type': 'application/json',
