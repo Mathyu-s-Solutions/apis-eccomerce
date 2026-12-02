@@ -33,6 +33,11 @@ export interface TrackingResult {
   destination: string | null;
   /** Del más antiguo al más reciente. */
   events: TrackingEvent[];
+  /**
+   * De dónde salió, si no es el rastreo público del courier. `shalom-pro`: de la cuenta de Shalom
+   * Pro que creó la guía (con el rastreo público de Shalom bloqueado): solo la etapa actual.
+   */
+  source?: 'shalom-pro';
   /** Respuesta cruda del upstream: solo con `?raw=1` (trae datos personales). */
   raw?: unknown;
 }

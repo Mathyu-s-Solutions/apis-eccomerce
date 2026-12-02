@@ -27,6 +27,12 @@ export class TtlCache<T> {
     return p;
   }
 
+  /** El valor vigente, sin cargarlo. */
+  peek(key: string): T | undefined {
+    const hit = this.entries.get(key);
+    return hit && hit.expires > Date.now() ? hit.value : undefined;
+  }
+
   set(key: string, value: T): void {
     this.entries.set(key, { value, expires: Date.now() + this.ttlMs });
   }

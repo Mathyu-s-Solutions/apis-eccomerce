@@ -12,7 +12,18 @@ export interface Endpoint {
 export interface DocSection {
   title: string;
   description: string;
+  /** Lo que conviene saber antes de usar estos endpoints (se muestra como lista). */
+  notes?: string[];
   endpoints: Endpoint[];
+}
+
+/** Un error que la API puede devolver, con qué significa y qué hacer (tabla en /docs). */
+export interface ErrorDoc {
+  status: number;
+  /** `detail.reason` del cuerpo, si lo trae. */
+  reason?: string;
+  meaning: string;
+  action: string;
 }
 
 export interface Feature {
@@ -71,6 +82,8 @@ export interface Brand {
   apiPrefix: string; // "/v1/olva"
   features: Feature[];
   docs: DocSection[];
+  /** Errores propios de esta API (además de 401/403/429, comunes a todas). */
+  errors?: { intro: string; items: ErrorDoc[]; example?: string };
   quickstart: { label: string; code: string }[];
 }
 
@@ -143,7 +156,13 @@ export const BRANDS: Record<BrandId, Brand> = {
     docs: [
       {
         title: 'Rastreo',
-        description: 'Sigue un envío de Shalom.',
+        description: 'Sigue un envío de Shalom por número de guía y clave.',
+        notes: [
+          'Desde el 30-nov-2026 Shalom pide iniciar sesión para rastrear y rechaza a ratos las consultas automáticas a su rastreo público. Mientras pase, las guías que creaste con POST /v1/shalom/shipments se siguen rastreando con la cuenta de Shalom Pro que las creó.',
+          'Esas respuestas traen "source": "shalom-pro" y solo la etapa actual: registrada (aún no se deja en la agencia), en origen, en tránsito, en destino, en reparto o entregada. No traen la hora de cada movimiento. Lo mismo para las guías que vigilas con POST /tracking/subscriptions: el aviso llega cuando cambia la etapa.',
+          'La cuenta que creó la guía tiene que seguir conectada. Si cambias la cuenta conectada antes de cada guía, las guías de las cuentas anteriores ya no se pueden rastrear así: con el plan Plataforma conecta una cuenta por negocio (PUT /pro/accounts/{account}) y todas sus guías quedan rastreables.',
+          'Las guías que no creaste con la API dependen del rastreo público de Shalom: mientras lo bloquee, responden 503 con Retry-After y detail.reason (abajo, en "Respuestas y errores").',
+        ],
         endpoints: [
           { method: 'POST', path: '/track', summary: 'Rastrea por número de guía y clave', cost: '1 consulta' },
           { method: 'POST', path: '/track/batch', summary: 'Rastrea hasta 20 guías', cost: '1 por guía' },
@@ -187,6 +206,49 @@ export const BRANDS: Record<BrandId, Brand> = {
       },
       WEBHOOKS_DOCS,
     ],
+    errors: {
+      intro:
+        'Rastreo (/track, /track/batch, /track/status y /tracking/subscriptions): cuando Shalom no deja rastrear una guía, la respuesta es 503 con el header Retry-After y un detail.reason que dice por qué.',
+      items: [
+        { status: 404, meaning: 'Shalom no tiene esa guía con esa clave (no gasta cuota).', action: 'Revisa el número de guía y la clave.' },
+        {
+          status: 503,
+          reason: 'not_created_with_api',
+          meaning: 'Shalom está bloqueando su rastreo público y la guía no se creó con POST /shipments desde tu cuenta (o la API key no es de una cuenta del panel).',
+          action: 'Reintenta después de Retry-After. Las guías que crees con POST /shipments se rastrean aunque Shalom bloquee.',
+        },
+        {
+          status: 503,
+          reason: 'pro_account_disconnected',
+          meaning: 'La guía se creó con la API, pero con una cuenta de Shalom Pro que ya no está conectada (el mensaje dice cuál y cuándo).',
+          action: 'Vuelve a conectar esa cuenta. Con el plan Plataforma, como una cuenta más: PUT /pro/accounts/{account}.',
+        },
+        {
+          status: 503,
+          reason: 'pro_guide_not_listed',
+          meaning: 'La cuenta de Shalom Pro que creó la guía está conectada, pero no la muestra entre sus envíos pendientes, en tránsito ni entregados recientes.',
+          action: 'Revisa en pro.shalom.pe si la guía se anuló.',
+        },
+        {
+          status: 503,
+          reason: 'pro_unavailable',
+          meaning: 'No se pudo consultar la cuenta de Shalom Pro que creó la guía (Shalom Pro no respondió o no dejó entrar).',
+          action: 'Reintenta después de Retry-After. Si cambiaste la contraseña de esa cuenta, vuelve a conectarla.',
+        },
+        { status: 503, meaning: 'Sin detail.reason: Shalom está limitando las consultas o hay muchos rastreos en cola.', action: 'Reintenta después de Retry-After.' },
+      ],
+      example: `HTTP/1.1 503 Service Unavailable
+Retry-After: 900
+
+{
+  "success": false,
+  "statusCode": 503,
+  "error": "Upstream Error",
+  "upstream": "shalom",
+  "message": "Shalom está rechazando las consultas a su rastreo público (...). Reintenta en 15 min. Esta guía se creó con la API, pero con una cuenta de Shalom Pro que ya no está conectada (...)",
+  "detail": { "retryAfterSeconds": 900, "reason": "pro_account_disconnected" }
+}`,
+    },
     quickstart: [
       { label: 'Rastrear una guía', code: curl('/v1/shalom', 'POST', '/track', '{"orderNumber":"12345678","orderCode":"AB12"}') },
       {

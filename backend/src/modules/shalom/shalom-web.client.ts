@@ -47,10 +47,11 @@ export type ShalomPost = <T = unknown>(
  * responde 403. Es 503 para el cliente: no es un error de lo que mandó.
  */
 export class ShalomAuthError extends UpstreamError {
-  constructor(route: string, status: number, message?: string, retryAfterSeconds?: number) {
+  constructor(route: string, status: number, message?: string, retryAfterSeconds?: number, extra?: Record<string, unknown>) {
+    const detail = { ...extra, ...(retryAfterSeconds ? { retryAfterSeconds } : {}) };
     super('shalom', message || `Shalom rechazó la sesión para rastrear (${status} en ${route}).`, {
       status: 503,
-      ...(retryAfterSeconds ? { detail: { retryAfterSeconds } } : {}),
+      ...(Object.keys(detail).length ? { detail } : {}),
     });
   }
 }

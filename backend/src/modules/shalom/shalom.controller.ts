@@ -15,6 +15,7 @@ import {
   ApiOperation,
   ApiQuery,
   ApiSecurity,
+  ApiServiceUnavailableResponse,
   ApiTags,
 } from '@nestjs/swagger';
 import type { SchemaObject } from '@nestjs/swagger/dist/interfaces/open-api-spec.interface';
@@ -38,6 +39,7 @@ import { ForProduct } from '../../auth/product.decorator';
 import { CurrentKey } from '../../auth/current-key.decorator';
 import type { ApiKeyRecord } from '../../auth/api-key.store';
 import { ShalomService } from './shalom.service';
+import { SHALOM_TRACKING_503_DOC, SHALOM_TRACKING_FALLBACK_DOC } from './shalom-tracking.docs';
 import {
   SHALOM_BATCH_MAX,
   ShalomQuoteSchema,
@@ -130,9 +132,11 @@ export class ShalomController {
   @Throttle({ key: { limit: 60, ttl: 60_000 } })
   @ApiOperation({
     summary: 'Estado por ose_id (requiere captcha configurado). No enumerar ids.',
+    description: SHALOM_TRACKING_FALLBACK_DOC,
   })
   @ApiQuery(RAW_QUERY)
   @ApiNotFoundResponse({ description: 'Shalom no tiene ese ose_id.' })
+  @ApiServiceUnavailableResponse({ description: SHALOM_TRACKING_503_DOC })
   @ApiBody({
     schema: {
       type: 'object',
@@ -157,9 +161,11 @@ export class ShalomController {
   @Throttle({ key: { limit: 60, ttl: 60_000 } })
   @ApiOperation({
     summary: 'Rastreo por guía + clave (requiere captcha configurado)',
+    description: SHALOM_TRACKING_FALLBACK_DOC,
   })
   @ApiQuery(RAW_QUERY)
   @ApiNotFoundResponse({ description: 'Shalom no tiene esa guía con esa clave (no gasta cuota).' })
+  @ApiServiceUnavailableResponse({ description: SHALOM_TRACKING_503_DOC })
   @ApiBody({ schema: TRACK_BODY })
   async track(
     @CurrentKey() key: ApiKeyRecord | undefined,
@@ -181,8 +187,9 @@ export class ShalomController {
   })
   @ApiOperation({
     summary: `Rastrea hasta ${SHALOM_BATCH_MAX} guías de Shalom (una consulta por guía)`,
-    description: 'Mismo orden que `orders`; `null` en las guías que Shalom no tiene con esa clave.',
+    description: `Mismo orden que \`orders\`; \`null\` en las guías que Shalom no tiene con esa clave. ${SHALOM_TRACKING_FALLBACK_DOC}`,
   })
+  @ApiServiceUnavailableResponse({ description: SHALOM_TRACKING_503_DOC })
   @ApiQuery(RAW_QUERY)
   @ApiBody({ schema: { type: 'object', required: ['orders'], properties: { orders: { type: 'array', items: TRACK_BODY } } } })
   async trackBatch(

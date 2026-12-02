@@ -16,6 +16,7 @@ import { ShalomTrackingAuth } from './shalom-tracking-auth';
 import { guideKey, type GuideState, ShalomGuideCache } from './shalom-guide-cache';
 import { CAPTCHA_PROVIDER, type CaptchaProvider } from '../../common/captcha/captcha.provider';
 import { mapShalomAgency, mapShalomStatus, type ShalomSearch } from './shalom.mapper';
+import { ShalomProService } from './pro/shalom-pro.service';
 
 const HOUR = 60 * 60 * 1000;
 /** Lo que espera su turno cada guía de /track/batch (Cloud Run corta a los 300 s). */
@@ -39,6 +40,22 @@ export const MISSING_TTL_MS = 2 * HOUR;
  */
 export const TRACKING_BLOCK_MS = 15 * 60_000;
 const byName = (a: Place, b: Place) => a.name.localeCompare(b.name, 'es');
+
+/**
+ * Por qué no se pudo rastrear una guía con el rastreo público de Shalom bloqueado: va en
+ * `detail.reason` del 503 (y está en la documentación pública, sección Rastreo).
+ */
+export type ShalomTrackingBlockedReason =
+  /** No se creó con POST /v1/shalom/shipments (o la API key no es de una cuenta del panel). */
+  | 'not_created_with_api'
+  /** Se creó con una cuenta de Shalom Pro que ya no está conectada. */
+  | 'pro_account_disconnected'
+  /** La cuenta que la creó está conectada, pero la guía no aparece en sus envíos. */
+  | 'pro_guide_not_listed'
+  /** No se pudo consultar la cuenta de Shalom Pro que la creó. */
+  | 'pro_unavailable';
+
+const fmtDate = (d: Date) => d.toISOString().slice(0, 10);
 
 /** Qué pasó con el login de un intento de rastreo: si se inició sesión en él y si Shalom lo rechazó. */
 interface TrackingLogin {
@@ -99,6 +116,7 @@ export class ShalomService implements CourierAdapter {
     @Inject(CONFIG_TOKEN) private readonly config: AppConfig,
     private readonly guides: ShalomGuideCache,
     @Optional() private readonly auth?: ShalomTrackingAuth,
+    @Optional() private readonly pro?: ShalomProService,
   ) {}
 
   /** Todas las agencias (sin captcha, con caché de 6 h). */
@@ -201,7 +219,13 @@ export class ShalomService implements CourierAdapter {
 
   private trackingBlocked(ms: number): ShalomAuthError {
     const s = Math.max(1, Math.ceil(ms / 1000));
-    return new ShalomAuthError('/rastrea/buscar', 403, `Shalom está rechazando las consultas de rastreo en este momento. Reintenta en ${Math.ceil(s / 60)} min.`, s);
+    return new ShalomAuthError(
+      '/rastrea/buscar',
+      403,
+      'Shalom está rechazando las consultas a su rastreo público (desde el 30-nov-2026 pide iniciar sesión y rechaza las consultas automáticas). ' +
+        `Reintenta en ${Math.ceil(s / 60)} min.`,
+      s,
+    );
   }
 
   private async search(by: LookupBy, userId: string | undefined, login: TrackingLogin): Promise<ShalomLookup | null> {
@@ -282,8 +306,66 @@ export class ShalomService implements CourierAdapter {
    * resolvimos con su guía y clave), nunca enumerarlos. Ver docs/investigacion-upstreams.md §1.1 y §4.
    */
   async statusByOseId(oseId: string, trackingNumber = oseId, userId?: string): Promise<TrackingResult | null> {
-    const found = await this.lookupCached(oseId, { oseId }, undefined, userId);
-    return found && ShalomService.toResult(found, trackingNumber);
+    try {
+      const found = await this.lookupCached(oseId, { oseId }, undefined, userId);
+      return found && ShalomService.toResult(found, trackingNumber);
+    } catch (err) {
+      const own = await this.fromPro(err, userId, { oseId });
+      return own && { ...own.tracking, trackingNumber };
+    }
+  }
+
+  /**
+   * El rastreo público de Shalom no respondió (bloqueado, pausado, limitando): si la guía la creó
+   * este cliente con POST /v1/shalom/shipments, se lee de la cuenta de Shalom Pro que la creó. Si
+   * no se puede, el 503 dice por qué (`detail.reason`) y qué hacer. `null` no sale de aquí: que la
+   * guía no exista lo dice el rastreo público.
+   */
+  private async fromPro(err: unknown, userId: string | undefined, by: { oseId: string } | { orderNumber: string }): Promise<TrackedGuide> {
+    if (!this.pro || !(err instanceof UpstreamError) || err.getStatus() < 500) throw err;
+    if (!userId) throw ShalomService.explain(err, 'not_created_with_api', 'Las guías creadas con POST /v1/shalom/shipments se rastrean con la cuenta de Shalom Pro que las creó, pero esta API key no es de una cuenta del panel.');
+    let r: Awaited<ReturnType<ShalomProService['trackOwn']>>;
+    try {
+      r = await this.pro.trackOwn(userId, by);
+    } catch (e) {
+      this.logger.warn(`Rastreo por Shalom Pro de ${userId}: ${String(e)}`);
+      throw ShalomService.explain(err, 'pro_unavailable', 'Si la guía se creó con POST /v1/shalom/shipments, se rastrea con la cuenta de Shalom Pro que la creó, pero ahora no se pudo consultar.');
+    }
+    switch (r.kind) {
+      case 'found':
+        return { oseId: r.oseId, tracking: r.tracking };
+      case 'not-own':
+        throw ShalomService.explain(
+          err,
+          'not_created_with_api',
+          'Las guías creadas con POST /v1/shalom/shipments se siguen rastreando con la cuenta de Shalom Pro que las creó; esta no se creó con la API desde tu cuenta, así que depende del rastreo público de Shalom.',
+        );
+      case 'account-gone':
+        throw ShalomService.explain(
+          err,
+          'pro_account_disconnected',
+          `Esta guía se creó con la API, pero con una cuenta de Shalom Pro que ya no está conectada (era tu cuenta "${r.ref}" el ${fmtDate(r.createdAt)}, y después conectaste otra). ` +
+            'Para rastrearla, vuelve a conectar esa cuenta: con el plan Plataforma, como una cuenta más (PUT /v1/shalom/pro/accounts/{account}).',
+        );
+      case 'not-listed':
+        throw ShalomService.explain(
+          err,
+          'pro_guide_not_listed',
+          `Esta guía se creó con tu cuenta de Shalom Pro "${r.account}", pero no aparece entre sus envíos pendientes, en tránsito ni entregados recientes de pro.shalom.pe (pudo anularse).`,
+        );
+      case 'unavailable':
+        throw ShalomService.explain(err, 'pro_unavailable', `Esta guía se creó con la API, pero no se pudo consultar tu cuenta de Shalom Pro "${r.account}": ${r.message.replace(/\.?$/, '.')}`);
+    }
+  }
+
+  /** El error del rastreo público, con por qué no se pudo usar Shalom Pro y el motivo en `detail.reason`. */
+  private static explain(err: UpstreamError, reason: ShalomTrackingBlockedReason, why: string): UpstreamError {
+    const body = err.getResponse() as { message?: unknown; detail?: unknown };
+    const detail = body.detail && typeof body.detail === 'object' ? (body.detail as Record<string, unknown>) : {};
+    const message = `${String(body.message ?? err.message).replace(/\.?$/, '.')} ${why}`;
+    return err instanceof ShalomAuthError
+      ? new ShalomAuthError('/rastrea/buscar', 403, message, Number(detail.retryAfterSeconds) || undefined, { ...detail, reason })
+      : new UpstreamError(err.upstream, message, { status: err.getStatus(), detail: { ...detail, reason } });
   }
 
   /**
@@ -292,6 +374,15 @@ export class ShalomService implements CourierAdapter {
    * no tiene esa guía con esa clave.
    */
   async trackGuide(query: TrackQuery, opts: { maxWaitMs?: number; userId?: string } = {}): Promise<TrackedGuide | null> {
+    try {
+      return await this.trackGuidePublic(query, opts);
+    } catch (err) {
+      return this.fromPro(err, opts.userId, { orderNumber: query.orderNumber });
+    }
+  }
+
+  /** Rastreo por guía + clave en la web pública de Shalom (captcha), con sus cachés. */
+  private async trackGuidePublic(query: TrackQuery, opts: { maxWaitMs?: number; userId?: string }): Promise<TrackedGuide | null> {
     const by = { orderNumber: query.orderNumber, orderCode: query.orderCode ?? '' };
     const key = await guideKey(by.orderNumber, by.orderCode);
     // Con el rastreo pausado, lo que se sabe en memoria responde y lo demás es 503 al toque,

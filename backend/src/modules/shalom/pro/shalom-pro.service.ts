@@ -18,9 +18,46 @@ import {
   WEAK_SECURITY_CODES,
 } from '../dto/shalom-pro.dto';
 import { guideKey, ShalomGuideCache } from '../shalom-guide-cache';
+import type { TrackingResult } from '../../../common/courier/tracking.model';
 import { CookieJar, failed, pick, type ProFile, SHALOM_PRO, ShalomProClient, ShalomProSessionExpired } from './shalom-pro.client';
+import { findProItem, mapProTracking, PRO_LIST_ORDER, PRO_LISTS, proItems, proLastPage, type ProList } from './shalom-pro-tracking';
 
 const HOUR = 60 * 60 * 1000;
+const MIN = 60_000;
+/** Lo que se lee de la base para rastrear por Shalom Pro se reusa este tiempo (la base duerme si no la tocan). */
+const OWN_TRACKING_TTL_MS = 30 * MIN;
+/** Las listas de envíos de una cuenta: una consulta por lista sirve para todas sus guías. */
+const PRO_LISTS_TTL_MS = 5 * MIN;
+/** Si no se pudo entrar a una cuenta para rastrear, no se reintenta (un captcha cada vez) por este tiempo. */
+const TRACKING_LOGIN_RETRY_MS = 15 * MIN;
+
+/** Una guía creada con la API, para rastrearla con su cuenta. */
+interface OwnShipment {
+  oseId: string;
+  orderNumber: string;
+  accountRef: string;
+  createdAt: Date;
+}
+
+/** Lo de un cliente que hace falta para rastrear sus guías por Shalom Pro. */
+interface OwnTracking {
+  shipments: OwnShipment[];
+  accounts: ShalomProAccount[];
+  /** Conexiones (huella del correo) de cada ref, de la más antigua a la más nueva. */
+  connects: Array<{ ref: string; accountHash: string; createdAt: Date }>;
+}
+
+/** Resultado de rastrear una guía con la cuenta de Shalom Pro que la creó. */
+export type ProTrack =
+  | { kind: 'found'; oseId: string; tracking: TrackingResult }
+  /** No la creó este cliente con POST /v1/shalom/shipments. */
+  | { kind: 'not-own' }
+  /** La creó con una cuenta que ya no está conectada (estaba como `ref` cuando la creó). */
+  | { kind: 'account-gone'; ref: string; createdAt: Date }
+  /** La cuenta está conectada pero la guía no aparece en sus listas. */
+  | { kind: 'not-listed'; account: string }
+  /** No se pudo consultar Shalom Pro (sesión, login o Shalom Pro caído). */
+  | { kind: 'unavailable'; account: string; message: string };
 
 /** Remitente: el titular de la cuenta de Shalom Pro (persona o empresa). */
 export interface ProSender {
@@ -264,6 +301,10 @@ export class ShalomProService {
   private readonly terminalsCache = new TtlCache<Terminal[]>(6 * HOUR);
   // Productos (tamaños): por cuenta, por si a una empresa le muestran otros.
   private readonly productsCache = new TtlCache<Array<Record<string, any>>>(6 * HOUR);
+  // Rastreo por Shalom Pro: lo leído de la base por cliente y las listas de envíos de cada cuenta.
+  private readonly ownTracking = new TtlCache<OwnTracking>(OWN_TRACKING_TTL_MS);
+  private readonly proLists = new TtlCache<Array<Record<string, any>>>(PRO_LISTS_TTL_MS);
+  private readonly trackingLoginFailed = new Map<string, number>();
 
   constructor(
     private readonly client: ShalomProClient,
@@ -325,6 +366,7 @@ export class ShalomProService {
     await this.logConnection(account, 'connect');
     // El rastreo usa la cuenta del cliente: que la vuelva a mirar (pudo cambiar la contraseña).
     this.trackingAuth?.forget(userId);
+    this.ownTracking.delete(userId);
     return view(account);
   }
 
@@ -420,6 +462,7 @@ export class ShalomProService {
     await this.db().shalomProAccount.delete({ where: { userId_ref: { userId, ref } } });
     await this.logConnection(account, 'disconnect');
     this.trackingAuth?.forget(userId);
+    this.ownTracking.delete(userId);
     if (jar) void this.client.request(jar, 'POST', '/auth/logout').catch(() => undefined);
   }
 
@@ -494,6 +537,8 @@ export class ShalomProService {
     await this.prisma.shalomProShipment
       .upsert({ where: { oseId }, create: { oseId, ...record }, update: record })
       .catch((err) => this.logger.error(`No se registró la guía ${orderNumber} (ose_id ${oseId}) de ${userId}: ${String(err)}`));
+    // Rastreable por Shalom Pro desde ya en esta instancia, sin volver a leer la base.
+    this.ownTracking.peek(userId)?.shipments.unshift({ oseId, orderNumber, accountRef: account.ref, createdAt: new Date() });
     // El rastreo de esta guía ya conoce su ose_id (se guarda un hash, no la clave).
     if (orderCode) {
       await guideKey(orderNumber, orderCode)
@@ -549,6 +594,112 @@ export class ShalomProService {
       const token = pick(body, (l) => typeof l.token === 'string' && !!l.token)?.token as string | undefined;
       if (!token) throw new UpstreamError(SHALOM_PRO, 'Shalom Pro no devolvió el token del ticket.', { status: 502 });
       return this.client.download(jar, `/api/v1/ticket-pdf/${oseId}?token=${encodeURIComponent(token)}&inline=1`);
+    });
+  }
+
+  // ─── Rastreo con la cuenta que creó la guía ────────────────────────────────
+
+  /**
+   * Estado de una guía que el cliente creó con la API, leído de las listas de envíos de la cuenta
+   * de Shalom Pro que la creó (lo que muestra pro.shalom.pe en "Rastreo" e "Historial"), con su
+   * sesión: sin captcha. Para cuando el rastreo público de Shalom no responde.
+   *
+   * La base se lee una vez cada OWN_TRACKING_TTL_MS por cliente (hay clientes que consultan cada
+   * pocos minutos y la base duerme si nadie la toca), y la sesión no se guarda tras cada consulta:
+   * el keepalive del cron la guarda cada 30 min.
+   */
+  async trackOwn(userId: string, by: { oseId: string } | { orderNumber: string }): Promise<ProTrack> {
+    if (!this.prisma.enabled || !this.secrets.available) return { kind: 'not-own' };
+    const own = await this.ownTracking.get(userId, () => this.loadOwnTracking(userId));
+    const shipment = 'oseId' in by ? own.shipments.find((s) => s.oseId === by.oseId) : own.shipments.find((s) => s.orderNumber === by.orderNumber);
+    if (!shipment) return { kind: 'not-own' };
+    const account = this.creatorAccount(own, shipment);
+    if (!account) return { kind: 'account-gone', ref: shipment.accountRef, createdAt: shipment.createdAt };
+    try {
+      const found = await this.searchLists(account, shipment);
+      if (!found) return { kind: 'not-listed', account: account.ref };
+      return { kind: 'found', oseId: shipment.oseId, tracking: mapProTracking(shipment.orderNumber, found.list, found.item) };
+    } catch (err) {
+      this.logger.warn(`Rastreo por Shalom Pro de ${userId}/${account.ref} (guía ${shipment.orderNumber}): ${String(err)}`);
+      return { kind: 'unavailable', account: account.ref, message: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  private async loadOwnTracking(userId: string): Promise<OwnTracking> {
+    const [shipments, accounts, connects] = await Promise.all([
+      this.prisma.shalomProShipment.findMany({
+        where: { userId },
+        select: { oseId: true, orderNumber: true, accountRef: true, createdAt: true },
+        orderBy: { createdAt: 'desc' },
+        take: 5000,
+      }),
+      this.prisma.shalomProAccount.findMany({ where: { userId } }),
+      this.prisma.shalomProConnection.findMany({
+        where: { userId, action: 'connect' },
+        select: { ref: true, accountHash: true, createdAt: true },
+        orderBy: { createdAt: 'asc' },
+      }),
+    ]);
+    return { shipments, accounts, connects };
+  }
+
+  /**
+   * La cuenta conectada que creó la guía: la que estaba en su ref cuando se creó (por la huella del
+   * correo del historial), aunque ahora esté en otra ref. Con una sola cuenta que se cambia antes de
+   * cada guía, la ref es la misma ("default") y la cuenta no.
+   */
+  private creatorAccount(own: OwnTracking, shipment: OwnShipment): ShalomProAccount | null {
+    const at = shipment.createdAt.getTime();
+    const connect = own.connects.filter((c) => c.ref === shipment.accountRef && c.createdAt.getTime() <= at).at(-1);
+    if (!connect) return own.accounts.find((a) => a.ref === shipment.accountRef) ?? null;
+    return own.accounts.find((a) => this.accountHash(a.email) === connect.accountHash) ?? null;
+  }
+
+  /** Busca la guía en las listas de la cuenta, con su sesión; si venció, entra de nuevo (un captcha). */
+  private async searchLists(account: ShalomProAccount, shipment: OwnShipment): Promise<{ list: ProList; item: Record<string, any> } | null> {
+    const search = async (jar: CookieJar) => {
+      for (const list of PRO_LIST_ORDER) {
+        const item = findProItem(await this.proList(account, jar, list), shipment);
+        if (item) return { list, item };
+      }
+      return null;
+    };
+    const jar = this.cached(account) ?? this.restore(account);
+    if (jar) {
+      try {
+        return await search(jar);
+      } catch (err) {
+        if (!(err instanceof ShalomProSessionExpired)) throw err;
+      }
+    }
+    const key = sessionKey(account);
+    const failedAt = this.trackingLoginFailed.get(key) ?? 0;
+    if (Date.now() - failedAt < TRACKING_LOGIN_RETRY_MS) {
+      throw new UpstreamError(SHALOM_PRO, 'la sesión venció y Shalom Pro no dejó volver a entrar hace unos minutos', { status: 503 });
+    }
+    let fresh: CookieJar;
+    try {
+      fresh = await this.login(account);
+    } catch (err) {
+      this.trackingLoginFailed.set(key, Date.now());
+      throw err;
+    }
+    this.trackingLoginFailed.delete(key);
+    return search(fresh);
+  }
+
+  /** Una lista de envíos de la cuenta, todas sus páginas (hasta su tope). */
+  private proList(account: ShalomProAccount, jar: CookieJar, list: ProList): Promise<Array<Record<string, any>>> {
+    return this.proLists.get(`${account.userId}:${this.accountHash(account.email)}:${list}`, async () => {
+      const { path, params, maxPages } = PRO_LISTS[list];
+      const all: Array<Record<string, any>> = [];
+      for (let page = 1; page <= maxPages; page++) {
+        const body = await this.client.call(jar, 'GET', `${path}?${new URLSearchParams({ ...params, page: String(page) })}`);
+        const items = proItems(body);
+        all.push(...items);
+        if (!items.length || page >= proLastPage(body)) break;
+      }
+      return all;
     });
   }
 

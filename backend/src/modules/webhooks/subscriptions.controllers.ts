@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Post, Query } from '@nestjs/common';
-import { ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiSecurity, ApiServiceUnavailableResponse, ApiTags } from '@nestjs/swagger';
+import { SHALOM_TRACKING_503_DOC, SHALOM_TRACKING_FALLBACK_DOC } from '../shalom/shalom-tracking.docs';
 import { Throttle } from '@nestjs/throttler';
 import { ZodValidationPipe } from '../../common/zod/zod-validation.pipe';
 import { Cost } from '../../auth/cost.decorator';
@@ -33,7 +34,8 @@ export class ShalomSubscriptionsController {
   @HttpCode(HttpStatus.OK)
   @Cost(1)
   @Throttle({ key: { limit: 60, ttl: 60_000 } })
-  @ApiOperation(SUBSCRIBE)
+  @ApiOperation({ ...SUBSCRIBE, description: `${SUBSCRIBE.description} ${SHALOM_TRACKING_FALLBACK_DOC} Sus avisos llegan cuando cambia la etapa.` })
+  @ApiServiceUnavailableResponse({ description: SHALOM_TRACKING_503_DOC })
   subscribe(@CurrentKey() key: ApiKeyRecord, @Body(new ZodValidationPipe(ShalomTrackSchema)) dto: ShalomTrackDto) {
     return this.subs.subscribe(key, 'shalom', dto);
   }

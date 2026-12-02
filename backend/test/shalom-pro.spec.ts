@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { describe, expect, it } from 'vitest';
 import { SecretBox } from '../src/common/crypto/secret-box';
+import { UpstreamError } from '../src/common/errors/upstream.error';
 import type { ApiKeyRecord } from '../src/auth/api-key.store';
 import type { AppConfig } from '../src/config/configuration';
 import type { PrismaService } from '../src/prisma/prisma.service';
@@ -150,9 +151,14 @@ describe('buildServiceOrder', () => {
 });
 
 /** Shalom Pro simulado: rutas de /api/v1 y conteo de logins. */
-function fakePro(opts: { recipientExists?: boolean; expireFirst?: string } = {}) {
+function fakePro(opts: { recipientExists?: boolean; expireFirst?: string; lists?: Partial<Record<'transit' | 'pending' | 'history', any[]>> } = {}) {
   const calls: Array<{ path: string; body: unknown; session?: string }> = [];
   let logins = 0;
+  // Reloj que avanza 1 s por evento: el orden de conexiones y guías se distingue.
+  let clock = Date.now();
+  const tick = () => new Date((clock += 1000));
+  // Como Shalom Pro: { success, message, data: { success, message, data: { items, meta } } }.
+  const list = (items: any[] = []) => () => ({ success: true, message: 'Lista', data: { success: true, message: 'Lista', data: { items, meta: { current_page: 1, last_page: 1, per_page: 50, total: items.length } } } });
   let expire = opts.expireFirst;
   const routes: Record<string, (body: any) => unknown> = {
     '/auth/me': () => ({ success: true, message: 'ok', data: { person: { document: '44556677', name: 'JUAN', last_name: 'RAMOS', sur_name: 'DIAZ', phone: '912345678' } } }),
@@ -170,14 +176,18 @@ function fakePro(opts: { recipientExists?: boolean; expireFirst?: string } = {})
     '/envia_ya/service_order/save': () => ({ success: true, data: { guia: '87654321', serie: 'B001', codigo: 'XK29', ose_id: 999001, precio: '12.00' } }),
     '/rotulo/token': () => ({ url: 'https://pro.shalom.pe/storage/rotulo-999001.pdf' }),
     '/ticket-pdf/token': () => ({ success: true, message: '', data: { token: 'tk' } }),
+    '/service-orders/shipments/tracking': list(opts.lists?.transit),
+    '/service-orders/shipments/pending-approval': list(opts.lists?.pending),
+    '/service-orders/shipments/history': list(opts.lists?.history),
   };
   const respond = (path: string, body: unknown, jar?: CookieJar) => {
     calls.push({ path, body, session: jar?.get('enviashalom_session') });
-    if (expire === path) {
+    const route_ = path.split('?')[0];
+    if (expire === route_) {
       expire = undefined;
       throw new ShalomProSessionExpired();
     }
-    const route = routes[path];
+    const route = routes[route_];
     if (!route) throw new Error(`ruta inesperada ${path}`);
     return route(body);
   };
@@ -212,17 +222,18 @@ function fakePro(opts: { recipientExists?: boolean; expireFirst?: string } = {})
   const prisma = {
     enabled: true,
     shalomProConnection: {
-      create: async ({ data }: any) => history.push({ createdAt: new Date(), ...data }),
+      create: async ({ data }: any) => history.push({ createdAt: tick(), ...data }),
       count: async ({ where }: any) => history.filter((h) => h.userId === where.userId && h.ref === where.ref).length,
       findMany: async ({ where }: any) =>
-        history.filter((h) => h.userId === where.userId && (!where.action || h.action === where.action) && (!where.createdAt?.gte || h.createdAt >= where.createdAt.gte)),
+        history.filter((h) => h.userId === where.userId && (!where.action || h.action === where.action) && (!where.createdAt?.gte || h.createdAt >= where.createdAt.gte)).sort((a, b) => a.createdAt - b.createdAt),
     },
     shalomProShipment: {
       upsert: async ({ where, create }: any) => {
-        shipments.set(where.oseId, create);
+        shipments.set(where.oseId, { createdAt: tick(), ...create });
         return create;
       },
       findUnique: async ({ where }: any) => shipments.get(where.oseId) ?? null,
+      findMany: async ({ where }: any) => [...shipments.values()].filter((x) => x.userId === where.userId).reverse(),
     },
     shalomProAccount: {
       findUnique: async ({ where }: any) => rows.get(id(where)) ?? null,
@@ -246,7 +257,7 @@ function fakePro(opts: { recipientExists?: boolean; expireFirst?: string } = {})
   const secrets = new SecretBox({ sunat: { secretsKey: 'k'.repeat(32) } } as unknown as AppConfig);
   const guides = new ShalomGuideCache({ enabled: false } as unknown as PrismaService);
   const service = new ShalomProService(client, prisma, secrets, guides);
-  return { service, calls, rows, history, secrets, guides, logins: () => logins, paths: () => calls.map((c) => c.path) };
+  return { service, calls, rows, history, shipments, secrets, guides, logins: () => logins, paths: () => calls.map((c) => c.path) };
 }
 
 describe('ShalomProService', () => {
@@ -503,6 +514,92 @@ describe('ShalomProService', () => {
     });
     await pro.service.createShipment('user-1', shipment());
     expect(pro.calls.find((c) => c.path === '/envia_ya/service_order/save')?.session).toBe('de-otra-instancia');
+  });
+});
+
+describe('rastreo con la cuenta de Shalom Pro que creó la guía', () => {
+  const isList = (p: string) => p.startsWith('/service-orders/shipments/');
+
+  it('la busca en las listas de la cuenta (sin captcha ni login) y reusa las listas 5 min', async () => {
+    const pro = fakePro({ lists: { transit: [{ serviceOrderIdEmpresarial: 999001, guideNumber: '87654321', status: 'en_transito', destination: { name: 'AV PARRA 379' } }] } });
+    await pro.service.connect('user-1', { email: 'ventas@tienda.pe', password: 'secreta' });
+    await pro.service.createShipment('user-1', shipment());
+    const r = await pro.service.trackOwn('user-1', { orderNumber: '87654321' });
+    expect(r).toMatchObject({
+      kind: 'found',
+      oseId: '999001',
+      tracking: { status: 'IN_TRANSIT', delivered: false, source: 'shalom-pro', destination: 'AV PARRA 379', events: [{ status: 'IN_TRANSIT', rawStatus: 'en_transito' }] },
+    });
+    expect(await pro.service.trackOwn('user-1', { oseId: '999001' })).toMatchObject({ kind: 'found' });
+    expect(pro.paths().filter(isList)).toHaveLength(1);
+    expect(pro.logins()).toBe(1); // solo el de conectar
+  });
+
+  it('pendiente (sin dejar en la agencia) y entregada', async () => {
+    const pending = fakePro({ lists: { pending: [{ serviceOrderIdEmpresarial: 999001, guideNumber: '87654321', status: null, createdAt: '2026-12-01 23:39:25' }] } });
+    await pending.service.connect('user-1', { email: 'a@b.pe', password: 'x' });
+    await pending.service.createShipment('user-1', shipment());
+    expect(await pending.service.trackOwn('user-1', { orderNumber: '87654321' })).toMatchObject({
+      tracking: { status: 'REGISTERED', events: [{ rawStatus: 'registrado', at: '2026-12-01 23:39:25' }] },
+    });
+
+    const delivered = fakePro({ lists: { history: [{ service_order_id_empresarial: 999001, service_order_guia_empresarial: '87654321' }] } });
+    await delivered.service.connect('user-1', { email: 'a@b.pe', password: 'x' });
+    await delivered.service.createShipment('user-1', shipment());
+    expect(await delivered.service.trackOwn('user-1', { orderNumber: '87654321' })).toMatchObject({ tracking: { status: 'DELIVERED', delivered: true } });
+    expect(delivered.paths().filter(isList)).toEqual([
+      expect.stringMatching(/^\/service-orders\/shipments\/tracking\?/),
+      expect.stringMatching(/^\/service-orders\/shipments\/pending-approval\?/),
+      expect.stringMatching(/^\/service-orders\/shipments\/history\?/),
+    ]);
+  });
+
+  it('una guía que no creó con la API, o que no aparece en la cuenta', async () => {
+    const pro = fakePro();
+    await pro.service.connect('user-1', { email: 'a@b.pe', password: 'x' });
+    expect(await pro.service.trackOwn('user-1', { orderNumber: '11112222' })).toEqual({ kind: 'not-own' });
+    expect(await pro.service.trackOwn('otro', { orderNumber: '11112222' })).toEqual({ kind: 'not-own' });
+    await pro.service.createShipment('user-1', shipment());
+    expect(await pro.service.trackOwn('user-1', { orderNumber: '87654321' })).toEqual({ kind: 'not-listed', account: 'default' });
+  });
+
+  it('creada con una cuenta que después cambió por otra: no la busca en la nueva', async () => {
+    const pro = fakePro({ lists: { transit: [{ serviceOrderIdEmpresarial: 999001, guideNumber: '87654321', status: 'en_transito' }] } });
+    await pro.service.connect('user-1', { email: 'negocio1@b.pe', password: 'x' });
+    await pro.service.createShipment('user-1', shipment());
+    await pro.service.connect('user-1', { email: 'negocio2@b.pe', password: 'y' });
+    expect(await pro.service.trackOwn('user-1', { orderNumber: '87654321' })).toMatchObject({ kind: 'account-gone', ref: 'default' });
+    expect(pro.paths().filter(isList)).toEqual([]);
+    // Si vuelve esa cuenta (aunque con otro identificador, en Plataforma), se rastrea con ella.
+    await pro.service.connect('user-1', { email: 'negocio1@b.pe', password: 'x' }, 'negocio-1', 20);
+    expect(await pro.service.trackOwn('user-1', { orderNumber: '87654321' })).toMatchObject({ kind: 'found', tracking: { status: 'IN_TRANSIT' } });
+  });
+
+  it('si la sesión venció entra de nuevo una vez; si no puede, no reintenta el login en cada consulta', async () => {
+    const pro = fakePro({ expireFirst: '/service-orders/shipments/tracking', lists: { transit: [{ serviceOrderIdEmpresarial: 999001, status: 'en_reparto' }] } });
+    await pro.service.connect('user-1', { email: 'a@b.pe', password: 'x' });
+    await pro.service.createShipment('user-1', shipment());
+    expect(await pro.service.trackOwn('user-1', { oseId: '999001' })).toMatchObject({ tracking: { status: 'OUT_FOR_DELIVERY' } });
+    expect(pro.logins()).toBe(2);
+
+    // Shalom cerró la sesión y no deja volver a entrar (captcha rechazado).
+    const failing = fakePro();
+    await failing.service.connect('user-1', { email: 'a@b.pe', password: 'x' });
+    await failing.service.createShipment('user-1', shipment());
+    const client = (failing.service as unknown as { client: { login: () => Promise<never>; call: (...a: any[]) => Promise<unknown> } }).client;
+    const call = client.call;
+    client.call = async (...args: any[]) => {
+      if (String(args[2]).startsWith('/service-orders/shipments/')) throw new ShalomProSessionExpired();
+      return call(...args);
+    };
+    let attempts = 0;
+    client.login = async () => {
+      attempts++;
+      throw new UpstreamError('shalom-pro', 'Shalom Pro no aceptó el ingreso: Verificación de seguridad fallida.', { status: 400 });
+    };
+    expect(await failing.service.trackOwn('user-1', { oseId: '999001' })).toMatchObject({ kind: 'unavailable', account: 'default', message: expect.stringContaining('Verificación') });
+    expect(await failing.service.trackOwn('user-1', { oseId: '999001' })).toMatchObject({ kind: 'unavailable', message: expect.stringContaining('no dejó volver a entrar') });
+    expect(attempts).toBe(1);
   });
 });
 

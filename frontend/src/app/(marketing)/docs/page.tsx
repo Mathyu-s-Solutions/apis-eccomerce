@@ -79,6 +79,13 @@ export default async function DocsPage() {
             <div key={section.title}>
               <h3 className="text-lg font-semibold">{section.title}</h3>
               <p className="text-sm text-[var(--muted)]">{section.description}</p>
+              {section.notes && (
+                <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-[var(--muted)]">
+                  {section.notes.map((n) => (
+                    <li key={n}>{n}</li>
+                  ))}
+                </ul>
+              )}
               <Card className="mt-3 divide-y divide-[var(--border)]">
                 {section.endpoints.map((e) => (
                   <div key={e.method + e.path} className="flex items-center gap-4 p-4">
@@ -103,6 +110,30 @@ export default async function DocsPage() {
           Si agotas la cuota de tu plan recibes <code className="rounded bg-[var(--surface)] px-1.5 py-0.5 text-sm">429</code>; si la key es inválida, <code className="rounded bg-[var(--surface)] px-1.5 py-0.5 text-sm">401</code>;
           si la key es de otra API, <code className="rounded bg-[var(--surface)] px-1.5 py-0.5 text-sm">403</code>.
         </p>
+        {brand.errors && (
+          <>
+            <p className="mt-4 text-[var(--muted)]">{brand.errors.intro}</p>
+            <Card className="mt-3 divide-y divide-[var(--border)]">
+              {brand.errors.items.map((e) => (
+                <div key={`${e.status}-${e.reason ?? ''}`} className="grid gap-2 p-4 sm:grid-cols-[13rem_1fr]">
+                  <div className="flex flex-wrap items-start gap-2">
+                    <Badge tone={e.status >= 500 ? 'warning' : 'neutral'}>{e.status}</Badge>
+                    {e.reason && <code className="break-all text-xs">{e.reason}</code>}
+                  </div>
+                  <div className="text-sm">
+                    <p>{e.meaning}</p>
+                    <p className="mt-1 text-[var(--muted)]">{e.action}</p>
+                  </div>
+                </div>
+              ))}
+            </Card>
+            {brand.errors.example && (
+              <div className="mt-4">
+                <CodeBlock label="ejemplo" code={brand.errors.example} />
+              </div>
+            )}
+          </>
+        )}
       </section>
     </div>
   );
