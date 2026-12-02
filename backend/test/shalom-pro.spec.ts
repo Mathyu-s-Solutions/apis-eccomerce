@@ -12,6 +12,7 @@ import {
   generateSecurityCode,
   PRO_ACCOUNTS_LIMIT,
   proAccountsLimit,
+  proAccountsPerWindow,
   senderOf,
   ShalomProService,
 } from '../src/modules/shalom/pro/shalom-pro.service';
@@ -208,6 +209,8 @@ function fakePro(opts: { recipientExists?: boolean; expireFirst?: string } = {})
     shalomProConnection: {
       create: async ({ data }: any) => history.push({ createdAt: new Date(), ...data }),
       count: async ({ where }: any) => history.filter((h) => h.userId === where.userId && h.ref === where.ref).length,
+      findMany: async ({ where }: any) =>
+        history.filter((h) => h.userId === where.userId && (!where.action || h.action === where.action) && (!where.createdAt?.gte || h.createdAt >= where.createdAt.gte)),
     },
     shalomProShipment: {
       upsert: async ({ where, create }: any) => {
@@ -371,6 +374,47 @@ describe('ShalomProService', () => {
     await expect(pro.service.connect('user-1', { email: 'c@d.pe', password: 'z' }, 'tienda-2', PRO_ACCOUNTS_LIMIT.base)).rejects.toThrow(/planes Plataforma \(hasta 20\) y Empresarial/);
     // Se rechaza antes de entrar a Shalom (sin captcha).
     expect(pro.logins()).toBe(2);
+  });
+
+  it('con un plan de 1 cuenta no rota negocios: hasta 2 cuentas distintas en 30 días', async () => {
+    const pro = fakePro();
+    await pro.service.connect('user-1', { email: 'a@b.pe', password: 'x' });
+    await pro.service.connect('user-1', { email: 'b@b.pe', password: 'y' });
+    // Volver a la primera: siguen siendo 2 distintas.
+    await pro.service.connect('user-1', { email: 'A@b.pe ', password: 'x' });
+    await expect(pro.service.connect('user-1', { email: 'c@b.pe', password: 'z' })).rejects.toThrow(/ya conectaste 2 distintas.*plan Plataforma/);
+    // Se frena antes de entrar a Shalom (sin captcha) y la cuenta conectada sigue igual.
+    expect(pro.logins()).toBe(3);
+    expect(pro.rows.get('user-1/default').email).toBe('A@b.pe ');
+    // Desconectar y conectar otra tampoco sirve para saltarlo.
+    await pro.service.disconnect('user-1');
+    await expect(pro.service.connect('user-1', { email: 'c@b.pe', password: 'z' })).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('pasado el tope (rotaba negocios antes de la regla) no cambia de cuenta, pero reconecta la misma', async () => {
+    const pro = fakePro();
+    await pro.service.connect('user-1', { email: 'n1@b.pe', password: 'x' });
+    for (const n of [2, 3, 4]) pro.history.push({ userId: 'user-1', ref: 'default', action: 'connect', createdAt: new Date(), accountHash: `h${n}` });
+    await pro.service.connect('user-1', { email: 'n1@b.pe', password: 'clave-nueva' });
+    await expect(pro.service.connect('user-1', { email: 'n2@b.pe', password: 'x' })).rejects.toThrow(/ya conectaste 4 distintas/);
+    // Las conexiones de hace más de 30 días no cuentan.
+    for (const h of pro.history) h.createdAt = new Date(Date.now() - 31 * 86_400_000);
+    await pro.service.connect('user-1', { email: 'n2@b.pe', password: 'x' });
+    expect(pro.rows.get('user-1/default').email).toBe('n2@b.pe');
+  });
+
+  it('con Plataforma: 20 cuentas y margen de 5 para reemplazos en 30 días', async () => {
+    expect(proAccountsPerWindow(PRO_ACCOUNTS_LIMIT.base)).toBe(2);
+    expect(proAccountsPerWindow(PRO_ACCOUNTS_LIMIT.plataforma)).toBe(25);
+    expect(proAccountsPerWindow(PRO_ACCOUNTS_LIMIT.empresarial)).toBe(125);
+    const pro = fakePro();
+    const limit = PRO_ACCOUNTS_LIMIT.plataforma;
+    for (let i = 1; i <= 20; i++) await pro.service.connect('user-1', { email: `n${i}@b.pe`, password: 'x' }, `tienda-${i}`, limit);
+    // Reemplazar la cuenta de un negocio 5 veces entra en el margen; la sexta no.
+    for (let i = 21; i <= 25; i++) await pro.service.connect('user-1', { email: `n${i}@b.pe`, password: 'x' }, 'tienda-1', limit);
+    await expect(pro.service.connect('user-1', { email: 'n26@b.pe', password: 'x' }, 'tienda-1', limit)).rejects.toThrow(/plan Empresarial \(hasta 100\)/);
+    // Volver a una cuenta que ya usó no suma.
+    await pro.service.connect('user-1', { email: 'n1@b.pe', password: 'x' }, 'tienda-1', limit);
   });
 
   it('con varias cuentas crea cada guía con la que se indica y pide sus PDFs con la misma', async () => {

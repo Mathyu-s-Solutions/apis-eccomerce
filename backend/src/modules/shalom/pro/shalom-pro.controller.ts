@@ -19,7 +19,7 @@ import {
   ShalomShipmentSchema,
   type ShalomShipmentDto,
 } from '../dto/shalom-pro.dto';
-import { PRO_ACCOUNTS_LIMIT, proAccountsLimit, ShalomProService } from './shalom-pro.service';
+import { PRO_ACCOUNTS_LIMIT, PRO_SWITCH_DAYS, proAccountsLimit, proAccountsPerWindow, ShalomProService } from './shalom-pro.service';
 
 const SHIPMENT_EXAMPLE = {
   origin: '220',
@@ -81,7 +81,9 @@ export class ShalomProController {
     summary: 'Conecta tu cuenta de Shalom Pro (para crear guías)',
     description:
       'Correo y contraseña de pro.shalom.pe. Se prueban en Shalom y se guardan cifrados; la contraseña nunca se devuelve. ' +
-      'Las guías salen a nombre del titular de esa cuenta (remitente). Si cambias la contraseña en Shalom, vuelve a llamar a este endpoint.',
+      'Las guías salen a nombre del titular de esa cuenta (remitente). Si cambias la contraseña en Shalom, vuelve a llamar a este endpoint. ' +
+      `Cambiarla por otra cuenta tiene un tope: con 1 cuenta en el plan, hasta ${proAccountsPerWindow(PRO_ACCOUNTS_LIMIT.base)} cuentas distintas en ${PRO_SWITCH_DAYS} días. ` +
+      'Para varios negocios, cada uno con su cuenta, usa PUT /pro/accounts/{account} (planes Plataforma y Empresarial).',
   })
   @ApiBody(ACCOUNT_BODY)
   async connect(@CurrentKey() key: ApiKeyRecord, @Body(new ZodValidationPipe(ShalomProAccountSchema)) dto: ShalomProAccountDto) {
@@ -121,7 +123,8 @@ export class ShalomProController {
     description:
       `\`account\` es el identificador que eliges (p. ej. el id del negocio en tu plataforma; letras, números, "_", "." o "-"). Luego lo mandas en \`account\` de POST /shipments. ` +
       `Con el plan Plataforma puedes conectar hasta ${PRO_ACCOUNTS_LIMIT.plataforma} cuentas y con Empresarial hasta ${PRO_ACCOUNTS_LIMIT.empresarial}; con los demás planes, ${PRO_ACCOUNTS_LIMIT.base}. ` +
-      'Volver a llamarlo con el mismo identificador reemplaza esa cuenta. `default` es la de PUT /pro/account.',
+      'Volver a llamarlo con el mismo identificador reemplaza esa cuenta. `default` es la de PUT /pro/account. ' +
+      `En ${PRO_SWITCH_DAYS} días puedes conectar hasta un 25% más de cuentas distintas que las de tu plan (mínimo 1 más), contando las que reemplazas.`,
   })
   @ApiBody(ACCOUNT_BODY)
   async connectNamed(

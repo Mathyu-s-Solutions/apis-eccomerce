@@ -211,6 +211,18 @@ export function proAccountsLimit(key: ApiKeyRecord, now = new Date()): number {
   return PRO_ACCOUNTS_LIMIT.base;
 }
 
+/** Días hacia atrás en los que se cuentan las cuentas distintas que conectó un cliente. */
+export const PRO_SWITCH_DAYS = 30;
+
+/**
+ * Cuentas distintas que un cliente puede conectar en PRO_SWITCH_DAYS días: las de su plan más un
+ * margen (se equivocó de cuenta, un negocio cambió la suya). Así una cuenta del plan Básico no sirve
+ * para rotar varios negocios cambiando la cuenta antes de cada guía: eso es del plan Plataforma.
+ */
+export function proAccountsPerWindow(limit: number): number {
+  return limit + Math.max(1, Math.ceil(limit / 4));
+}
+
 const MULTI_ACCOUNT_HINT =
   `Varias cuentas (una por negocio, eligiendo con cuál crear cada guía) son de los planes Plataforma (hasta ${PRO_ACCOUNTS_LIMIT.plataforma}) y Empresarial; ` +
   'si no, crea otra cuenta en el panel para cada negocio.';
@@ -271,8 +283,9 @@ export class ShalomProService {
 
   /**
    * Entra con la cuenta (comprueba la contraseña) y la guarda cifrada con su
-   * identificador. Una cuenta nueva cuenta contra el límite del plan; reconectar
-   * una que ya existe (otra contraseña u otro correo) siempre se puede.
+   * identificador. Un identificador nuevo cuenta contra el límite del plan. Reconectar
+   * la misma cuenta (otra contraseña) siempre se puede; cambiarla por otra (otro correo)
+   * tiene el tope de cuentas distintas por mes (assertSwitchAllowed).
    */
   async connect(userId: string, dto: ShalomProAccountDto, ref: string = DEFAULT_PRO_ACCOUNT, limit: number = PRO_ACCOUNTS_LIMIT.base): Promise<ShalomProAccountView> {
     const db = this.db();
@@ -288,6 +301,9 @@ export class ShalomProService {
         );
       }
     }
+    const hash = this.accountHash(dto.email);
+    // Reconectar la misma cuenta (otra contraseña, sesión nueva) no es cambiar de cuenta.
+    if (!existing || this.accountHash(existing.email) !== hash) await this.assertSwitchAllowed(userId, hash, limit);
     const jar = await this.client.login(dto.email, dto.password);
     let sender: ProSender | null;
     try {
@@ -312,6 +328,44 @@ export class ShalomProService {
     return view(account);
   }
 
+  /** Huella del correo de una cuenta de Shalom Pro (la del historial). */
+  private accountHash(email: string): string {
+    return this.secrets.fingerprint(`email:${email.trim().toLowerCase()}`);
+  }
+
+  /**
+   * Frena el cambio a otra cuenta si con ella el cliente pasaría de proAccountsPerWindow cuentas
+   * distintas en PRO_SWITCH_DAYS días: las que conectó en ese tiempo más las que tiene conectadas.
+   * Se mira antes de entrar a Shalom (sin gastar captcha). Si no se puede leer el historial, deja pasar.
+   */
+  private async assertSwitchAllowed(userId: string, hash: string, limit: number): Promise<void> {
+    const max = proAccountsPerWindow(limit);
+    let seen: Set<string>;
+    try {
+      const since = new Date(Date.now() - PRO_SWITCH_DAYS * 86_400_000);
+      const [recent, current] = await Promise.all([
+        this.prisma.shalomProConnection.findMany({ where: { userId, action: 'connect', createdAt: { gte: since } }, select: { accountHash: true } }),
+        this.prisma.shalomProAccount.findMany({ where: { userId }, select: { email: true } }),
+      ]);
+      seen = new Set([...recent.map((r) => r.accountHash), ...current.map((a) => this.accountHash(a.email))]);
+    } catch (err) {
+      this.logger.warn(`No se leyó el historial de Shalom Pro de ${userId}: ${String(err)}`);
+      return;
+    }
+    const used = seen.size;
+    seen.add(hash);
+    if (seen.size <= max) return;
+    this.logger.warn(`Cambio de cuenta de Shalom Pro frenado para ${userId}: ${used} cuentas distintas en ${PRO_SWITCH_DAYS} días (plan: ${limit}).`);
+    throw new ForbiddenException(
+      limit > 1
+        ? `Tu plan permite ${limit} cuentas de Shalom Pro y en los últimos ${PRO_SWITCH_DAYS} días ya conectaste ${used} distintas: ` +
+            (limit < PRO_ACCOUNTS_LIMIT.empresarial ? `para más negocios está el plan Empresarial (hasta ${PRO_ACCOUNTS_LIMIT.empresarial}), o escríbenos.` : 'escríbenos para ampliarlo.')
+        : `Tu plan permite 1 cuenta de Shalom Pro y en los últimos ${PRO_SWITCH_DAYS} días ya conectaste ${used} distintas. ` +
+            `Para crear guías de varios negocios, cada uno con su cuenta, está el plan Plataforma (hasta ${PRO_ACCOUNTS_LIMIT.plataforma}; eliges con cuál crear cada guía). ` +
+            'Si cambiaste de cuenta por otro motivo, escríbenos.',
+    );
+  }
+
   /**
    * Historial de cuentas (shalom_pro_connections): solo huellas del correo de la cuenta y del
    * documento del remitente, para ver si un cliente cambia de negocio en una misma cuenta.
@@ -325,7 +379,7 @@ export class ShalomProService {
           userId: account.userId,
           ref: account.ref,
           action,
-          accountHash: this.secrets.fingerprint(`email:${account.email.trim().toLowerCase()}`),
+          accountHash: this.accountHash(account.email),
           senderHash: sender?.document ? this.secrets.fingerprint(`doc:${sender.documentType ?? ''}:${sender.document}`) : null,
           ...(at ? { createdAt: at } : {}),
         },
