@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { ProxyAgent } from 'undici';
 import { CONFIG_TOKEN, type AppConfig } from '../../config/configuration';
 import { UpstreamError } from '../../common/errors/upstream.error';
 
@@ -67,10 +68,15 @@ export class ShalomWebClient {
   /** Rutas que Shalom cortó (429) → hasta cuándo (ms). Mientras tanto no se le llaman. */
   private readonly blockedUntil = new Map<string, number>();
 
+  private readonly proxy?: ProxyAgent;
+
   constructor(@Inject(CONFIG_TOKEN) private readonly config: AppConfig) {
     // Tantas como captchas a la vez: el rastreo no va más rápido que eso.
     this.lanes = Array.from({ length: Math.max(1, config.shalom.captcha?.poolSize ?? 1) }, () => ({ session: null, busy: false, loginHeaders: {} }));
     this.trackIntervalMs = 60_000 / Math.max(1, config.shalom.trackPerMinute ?? 15);
+    if (config.shalom.webProxyUrl) {
+      this.proxy = new ProxyAgent(config.shalom.webProxyUrl);
+    }
   }
 
   /**
@@ -233,6 +239,7 @@ export class ShalomWebClient {
     try {
       res = await fetch(`${this.base}${SESSION_ROUTE}`, {
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        dispatcher: this.proxy,
         headers: {
           'user-agent': UA,
           'x-requested-with': 'XMLHttpRequest',
@@ -286,6 +293,7 @@ export class ShalomWebClient {
       res = await fetch(`${this.base}/api/v1/web${clean}`, {
         method: 'POST',
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        dispatcher: this.proxy,
         headers: {
           'user-agent': UA,
           'content-type': 'application/json',

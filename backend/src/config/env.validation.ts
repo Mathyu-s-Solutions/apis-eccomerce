@@ -57,6 +57,8 @@ export const envSchema = z.object({
   SHALOM_CAPTCHA_REMOTE_SECRET: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
   // Proxy HTTP para Playwright (captcha local). Ej: http://user:pass@proxy.packetstream.io:31112
   SHALOM_CAPTCHA_PROXY_URL: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
+  // Proxy HTTP/SOCKS para los requests del web client (fetch a Shalom). Ej: http://user:pass@gw.dataimpulse.com:823
+  SHALOM_WEB_PROXY_URL: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
   SHALOM_CAPTCHA_HEADLESS: z
     .enum(['true', 'false'])
     .default('true')

@@ -61,6 +61,8 @@ export interface AppConfig {
     statusGuide?: string;
     /** Búsquedas de guías por minuto a Shalom (por instancia). */
     trackPerMinute: number;
+    /** Proxy HTTP para los requests del web client (fetch a Shalom). Ej: DataImpulse. */
+    webProxyUrl?: string;
     /** Cuenta de Shalom Pro de la plataforma para rastrear (ver ShalomTrackingAuth). */
     tracking: { login: boolean; email?: string; password?: string };
     captcha: {
@@ -132,6 +134,7 @@ export function buildConfig(env: Env): AppConfig {
       captchaProvider: env.SHALOM_CAPTCHA_PROVIDER,
       statusGuide: env.SHALOM_STATUS_GUIDE,
       trackPerMinute: env.SHALOM_TRACK_PER_MINUTE,
+      webProxyUrl: env.SHALOM_WEB_PROXY_URL,
       tracking: { login: env.SHALOM_TRACKING_LOGIN, email: env.SHALOM_TRACKING_EMAIL?.trim(), password: env.SHALOM_TRACKING_PASSWORD },
       captcha: {
         headless: env.SHALOM_CAPTCHA_HEADLESS,
