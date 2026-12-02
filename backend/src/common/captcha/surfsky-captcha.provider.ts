@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { chromium } from 'playwright';
 import { CONFIG_TOKEN, type AppConfig } from '../../config/configuration';
@@ -35,16 +36,36 @@ export class SurfskyCapchaProvider extends CaptchaProvider {
     return { url: `${shalom.webBase}/rastrea`, siteKey: shalom.recaptchaSiteKey, enterprise: false };
   }
 
+  /**
+   * Para el rastreo de Shalom (site 'web'): resuelve el captcha a través del proxy residencial
+   * peruano de DataImpulse (sticky, misma IP durante el solve). Así el token reCAPTCHA se genera
+   * desde una IP de Perú con buena reputación (score alto y estable) en vez de las IPs de Surfsky,
+   * que a veces dan "Verificación de seguridad fallida". Otros sitios (pro, olva) no se tocan.
+   */
+  private proxyFor(site: CaptchaSite): string | undefined {
+    if (site !== 'web') return undefined;
+    const base = this.config.shalom.webProxyUrl;
+    if (!base) return undefined;
+    try {
+      const u = new URL(base);
+      u.username = `${u.username}__cr.pe__sid.${crypto.randomBytes(8).toString('hex')}`;
+      return u.toString();
+    } catch {
+      return base;
+    }
+  }
+
   async getToken(action: string, site: CaptchaSite = 'web'): Promise<string> {
     const { surfsky, navTimeoutMs, tokenTimeoutMs } = this.config.shalom.captcha;
     const apiKey = surfsky?.apiKey;
     const apiHost = surfsky?.apiHost ?? 'https://api-us1.surfsky.io';
     if (!apiKey) throw new UpstreamError('surfsky', 'SURFSKY_API_KEY no está configurada', { status: 500 });
 
+    const proxy = this.proxyFor(site);
     const startRes = await fetch(`${apiHost}/profiles/one_time`, {
       method: 'POST',
       headers: { 'X-Cloud-Api-Token': apiKey, 'Content-Type': 'application/json' },
-      body: '{}',
+      body: JSON.stringify(proxy ? { proxy } : {}),
     });
     if (!startRes.ok) {
       const body = await startRes.text().catch(() => '');
