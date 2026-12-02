@@ -96,6 +96,11 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      # --update-env-vars / --update-secrets: solo fija las de abajo y conserva las que se pusieron
+      # en Cloud Run a mano (gcloud run services update), p. ej. SHALOM_CAPTCHA_PROVIDER,
+      # SHALOM_CAPTCHA_POOL_SIZE y las del proveedor de captcha, que se administran allí.
+      # Con --set-* cada deploy borraba todo lo que no estuviera en esta lista.
+      # Quitar una variable de esta lista no la borra del servicio: usar --remove-env-vars.
       - name: Desplegar
         run: |
           gcloud run deploy "$SERVICE" \
@@ -113,8 +118,8 @@ jobs:
             --timeout=300 \
             --port=8080 \
             --allow-unauthenticated \
-            --set-env-vars="NODE_ENV=production,LOG_LEVEL=info,SHALOM_CAPTCHA_PROVIDER=playwright,SHALOM_CAPTCHA_POOL_SIZE=2,PADRON_URL=gs://${{ vars.GCP_PADRON_BUCKET }}/padron,PUBLIC_API_URL=${{ vars.PUBLIC_API_URL }},NEON_PROJECT_ID=polished-wave-44656603" \
-            --set-secrets="DATABASE_URL=database-url:latest,CRON_SECRET=cron-secret:latest,SUNAT_SECRETS_KEY=sunat-secrets-key:latest,PORTAL_API_SECRET=portal-api-secret:latest,RESEND_API_KEY=resend-api-key:latest,NEON_API_KEY=neon-api-key:latest,SHALOM_TRACKING_EMAIL=shalom-tracking-email:latest,SHALOM_TRACKING_PASSWORD=shalom-tracking-password:latest" \
+            --update-env-vars="NODE_ENV=production,LOG_LEVEL=info,PADRON_URL=gs://${{ vars.GCP_PADRON_BUCKET }}/padron,PUBLIC_API_URL=${{ vars.PUBLIC_API_URL }},NEON_PROJECT_ID=polished-wave-44656603" \
+            --update-secrets="DATABASE_URL=database-url:latest,CRON_SECRET=cron-secret:latest,SUNAT_SECRETS_KEY=sunat-secrets-key:latest,PORTAL_API_SECRET=portal-api-secret:latest,RESEND_API_KEY=resend-api-key:latest,NEON_API_KEY=neon-api-key:latest,SHALOM_TRACKING_EMAIL=shalom-tracking-email:latest,SHALOM_TRACKING_PASSWORD=shalom-tracking-password:latest" \
             --quiet
 
       - name: Smoke test
