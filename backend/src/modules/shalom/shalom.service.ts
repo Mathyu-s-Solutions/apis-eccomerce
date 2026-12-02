@@ -105,8 +105,11 @@ export class ShalomService implements CourierAdapter {
   private readonly logger = new Logger(ShalomService.name);
   private readonly agenciesCache = new TtlCache<Agency[]>(6 * HOUR);
   private readonly placesCache = new TtlCache<Place[]>(24 * HOUR);
-  // Un minuto por ose_id: el que consulta seguido la misma guía no gasta un captcha cada vez.
-  private readonly statusCache = new TtlCache<ShalomLookup | null>(60_000);
+  // 5 min por ose_id: quien hace polling de la misma guía no gasta un rastreo (navegador/captcha)
+  // cada vez — el estado de un envío no cambia por minuto. Protege contra clientes que consultan
+  // seguido en vez de usar webhooks. El cron de suscripciones rastrea cada 30 min, así que no se
+  // afecta por esta caché.
+  private readonly statusCache = new TtlCache<ShalomLookup | null>(5 * 60_000);
   // Las tarifas cambian poco: un captcha por ruta cada 6 h.
   private readonly quoteCache = new TtlCache<Record<string, any>>(6 * HOUR);
   private readonly repartoCache = new TtlCache<Array<{ size: string; price: number }>>(24 * HOUR);

@@ -90,15 +90,15 @@ describe('caché de guías de Shalom', () => {
     expect(first).toMatchObject({ status: 'IN_TRANSIT', transitTime: '24 horas' });
     expect(sessions()).toBe(1);
 
-    // El estado se guarda un minuto: la segunda consulta no le pega a Shalom.
+    // El estado se guarda 5 min: la segunda consulta no le pega a Shalom.
     const again = await service.track({ orderNumber: '66479331', orderCode: 'ab12' });
     expect(again).toMatchObject({ status: 'IN_TRANSIT', transitTime: '24 horas', trackingNumber: '66479331' });
     expect(captchas()).toBe(1);
     expect(calls['rastrea/estados']).toBe(1);
 
-    // Pasado el minuto, la guía ya está en el caché, pero Shalom pide buscarla de nuevo
+    // Pasados 5 min, la guía ya está en el caché, pero Shalom pide buscarla de nuevo
     // ("Busque nuevamente la orden de servicio." si se va directo a estados).
-    vi.setSystemTime(Date.now() + 61_000);
+    vi.setSystemTime(Date.now() + 5 * 60_000 + 1_000);
     const later = await service.track({ orderNumber: '66479331', orderCode: 'AB12' });
     expect(later).toMatchObject({ status: 'IN_TRANSIT', trackingNumber: '66479331' });
     expect(captchas()).toBe(2);
@@ -166,7 +166,8 @@ describe('caché de guías de Shalom', () => {
     vi.setSystemTime(Date.parse('2026-11-25T21:31:00Z'));
     hidden.delete(555);
     expect(await service.trackGuide(guide)).not.toBeNull();
-    vi.setSystemTime(Date.parse('2026-11-25T21:33:00Z'));
+    // Pasados más de 5 min (la caché de estado), se vuelve a rastrear.
+    vi.setSystemTime(Date.parse('2026-11-25T21:37:00Z'));
     expect(await service.trackGuide(guide)).not.toBeNull();
     expect(captchas()).toBe(4);
     // Una que nunca encontró se marca aparte (por 2 h): la segunda vez tampoco pregunta.
