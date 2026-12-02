@@ -5,7 +5,7 @@ import { UpstreamError } from '../../common/errors/upstream.error';
 import { CONFIG_TOKEN, type AppConfig } from '../../config/configuration';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DEFAULT_PRO_ACCOUNT } from './dto/shalom-pro.dto';
-import { ShalomAuthError, ShalomWebClient } from './shalom-web.client';
+import { ShalomAuthError, type ShalomPost, ShalomWebClient } from './shalom-web.client';
 
 /** Cuenta de la plataforma (SHALOM_TRACKING_EMAIL/PASSWORD). */
 export const PLATFORM = 'platform';
@@ -87,6 +87,40 @@ export class ShalomTrackingAuth {
     }
     const cached = this.cached(PLATFORM, now);
     return cached ? { key: PLATFORM, token: cached, fresh: false } : { key: PLATFORM, token: await this.login(platform), fresh: true };
+  }
+
+  /**
+   * Inicia sesión dentro de la sesión de rastreo aislada (`isolated`), usando el mismo
+   * `sessionKey` que usará el rastreo. Devuelve `{ 'x-auth-token': token }` para inyectar
+   * en las llamadas de esa sesión. Si no hay credenciales, devuelve `{}` (sin login).
+   */
+  async loginInSession(post: ShalomPost, userId?: string): Promise<Record<string, string>> {
+    const creds = await this.resolveCredentials(userId);
+    if (!creds) {
+      throw new UpstreamError(
+        'shalom',
+        'Shalom ahora pide iniciar sesión con una cuenta de Shalom Pro para rastrear guías: conecta la tuya con PUT /v1/shalom/pro/account.',
+        { status: 503 },
+      );
+    }
+    const recaptcha = await this.captcha.getToken('rastrea_login');
+    const res = await post<{ data?: { token?: { access_token?: string; expires_in?: number } } }>('pro/login', {
+      email: creds.email,
+      password: creds.password,
+      recaptcha_token: recaptcha,
+    });
+    const token = res?.data?.token?.access_token;
+    if (!token) throw new UpstreamError('shalom', 'Shalom no devolvió la sesión para rastrear', { status: 502 });
+    this.logger.log(`Login de rastreo OK para ${creds.key}`);
+    return { 'x-auth-token': token };
+  }
+
+  private async resolveCredentials(userId?: string): Promise<Credentials | null> {
+    if (userId) {
+      const client = await this.clientCredentials(userId).catch(() => null);
+      if (client) return client;
+    }
+    return this.platformCredentials();
   }
 
   /** Shalom rechazó el token: el próximo rastreo vuelve a iniciar sesión. */

@@ -60,7 +60,7 @@ export class ShalomWebClient {
   private readonly UPSTREAM = 'shalom';
   private session: Session | null = null;
   /** Sesiones del rastreo: cada una la usa un rastreo a la vez (ver `isolated`). */
-  private readonly lanes: Array<{ session: Session | null; busy: boolean }>;
+  private readonly lanes: Array<{ session: Session | null; busy: boolean; loginHeaders: Record<string, string> }>;
   /** Ritmo de las búsquedas (GCRA): cuándo le tocaría a la siguiente, en ms. */
   private nextTrackAt = 0;
   private readonly trackIntervalMs: number;
@@ -69,7 +69,7 @@ export class ShalomWebClient {
 
   constructor(@Inject(CONFIG_TOKEN) private readonly config: AppConfig) {
     // Tantas como captchas a la vez: el rastreo no va más rápido que eso.
-    this.lanes = Array.from({ length: Math.max(1, config.shalom.captcha?.poolSize ?? 1) }, () => ({ session: null, busy: false }));
+    this.lanes = Array.from({ length: Math.max(1, config.shalom.captcha?.poolSize ?? 1) }, () => ({ session: null, busy: false, loginHeaders: {} }));
     this.trackIntervalMs = 60_000 / Math.max(1, config.shalom.trackPerMinute ?? 15);
   }
 
@@ -123,16 +123,39 @@ export class ShalomWebClient {
    * nuevamente la orden de servicio." si no): buscar y estados van en la misma sesión,
    * sin que otra búsqueda a la vez la pise. Las sesiones se reutilizan hasta que vencen
    * (120 s): Shalom limita cuántas se abren por IP (429 "Too many requests").
+   *
+   * `loginFn`: cuando se abre una sesión nueva (no al reutilizarla), se llama primero con la
+   * misma función `post` para que el login use el mismo `sessionKey` que el rastreo posterior.
+   * Los headers que devuelve (p. ej. `x-auth-token`) se inyectan en todas las llamadas de esa
+   * sesión. Si el rastreo falla con ShalomAuthError, la sesión se descarta para que el
+   * siguiente intento abra una nueva y vuelva a iniciar sesión.
    */
-  async isolated<T>(fn: (post: ShalomPost) => Promise<T>): Promise<T> {
+  async isolated<T>(
+    fn: (post: ShalomPost) => Promise<T>,
+    loginFn?: (post: ShalomPost) => Promise<Record<string, string>>,
+  ): Promise<T> {
     const lane = await this.acquireLane();
     try {
       if (!ShalomWebClient.fresh(lane.session, 30)) {
         lane.session = null;
+        lane.loginHeaders = {};
         lane.session = await this.openSession();
+        if (loginFn) {
+          const s = lane.session;
+          lane.loginHeaders = await loginFn((path, body, extra) => this.request(s, path, body, extra));
+        }
       }
       const s = lane.session;
-      return await fn((path, body, extraHeaders) => this.request(s, path, body, extraHeaders));
+      const lh = lane.loginHeaders;
+      try {
+        return await fn((path, body, extra) => this.request(s, path, body, { ...lh, ...extra }));
+      } catch (err) {
+        if (err instanceof ShalomAuthError) {
+          lane.session = null;
+          lane.loginHeaders = {};
+        }
+        throw err;
+      }
     } finally {
       lane.busy = false;
     }

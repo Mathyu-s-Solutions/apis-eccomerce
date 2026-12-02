@@ -159,31 +159,23 @@ export class ShalomService implements CourierAdapter {
   private async lookup(by: LookupBy, maxWaitMs?: number, userId?: string, now = Date.now()): Promise<ShalomLookup | null> {
     if (this.trackingBlockedUntil > now) throw this.trackingBlocked(this.trackingBlockedUntil - now);
     // Primero el turno (Shalom corta pasadas ~20 búsquedas por minuto): si no hay, el 503
-    // sale sin gastar captcha. Luego el token, y recién la sesión: dura 120 s.
+    // sale sin gastar captcha. El login y el rastreo van en la misma sesión aislada (mismo
+    // sessionKey): Shalom valida que la sesión del login sea la del rastreo.
     await this.web.trackSlot(maxWaitMs);
-    for (;;) {
-      let auth: { key: string; token: string; fresh: boolean } | null = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        auth = this.auth?.enabled ? await this.auth.token(userId) : null;
+        return await this.search(by, userId);
       } catch (err) {
-        // Shalom no dejó iniciar sesión (captcha o contraseña rechazados): tampoco se insiste,
-        // o cada consulta volvería a intentar el login y la cuenta terminaría bloqueada.
-        if (err instanceof ShalomAuthError || (err instanceof UpstreamError && err.getStatus() === 400)) throw this.pause(err);
+        if (err instanceof ShalomAuthError) {
+          // isolated() ya limpió la sesión; el segundo intento abre una nueva y vuelve a loguearse.
+          if (attempt === 0) continue;
+          throw this.pause(err);
+        }
+        if (err instanceof UpstreamError && err.getStatus() === 400) throw this.pause(err);
         throw err;
       }
-      try {
-        return await this.search(by, auth ? { 'x-auth-token': auth.token } : {});
-      } catch (err) {
-        if (!(err instanceof ShalomAuthError)) throw err;
-        // Un token guardado pudo vencer: se inicia sesión de nuevo, una vez.
-        if (auth && !auth.fresh) {
-          this.auth!.invalidate(auth.key);
-          continue;
-        }
-        // Ni con sesión recién iniciada (o sin login, apagado): Shalom no deja rastrear.
-        throw this.pause(err);
-      }
     }
+    throw this.pause(new Error('Tracking falló tras dos intentos'));
   }
 
   /** No se insiste por un rato: cada intento gasta captcha y, con login, la cuenta de un cliente. */
@@ -201,33 +193,36 @@ export class ShalomService implements CourierAdapter {
     return new ShalomAuthError('/rastrea/buscar', 403, `Shalom está rechazando las consultas de rastreo en este momento. Reintenta en ${Math.ceil(s / 60)} min.`, s);
   }
 
-  private async search(by: LookupBy, headers: Record<string, string>): Promise<ShalomLookup | null> {
+  private async search(by: LookupBy, userId?: string): Promise<ShalomLookup | null> {
     const recaptchaToken = await this.captcha.getToken('rastrea_buscar');
-    const found = await this.web.isolated(async (post) => {
-      let found: { data?: Record<string, any> };
-      try {
-        found = await post<{ data?: Record<string, any> }>(
-          'rastrea/buscar',
-          {
-            numero: 'oseId' in by ? '' : by.orderNumber,
-            codigo: 'oseId' in by ? '' : by.orderCode,
-            ose_id: 'oseId' in by ? by.oseId : '',
-            recaptcha_token: recaptchaToken,
-          },
-          headers,
-        );
-      } catch (err) {
-        // Shalom responde "No se encontró la orden de servicio."
-        if (err instanceof UpstreamError && err.getStatus() === 400 && /no se encontr/i.test(err.message)) {
-          return null;
+    const auth = this.auth;
+    const found = await this.web.isolated(
+      async (post) => {
+        let found: { data?: Record<string, any> };
+        try {
+          found = await post<{ data?: Record<string, any> }>(
+            'rastrea/buscar',
+            {
+              numero: 'oseId' in by ? '' : by.orderNumber,
+              codigo: 'oseId' in by ? '' : by.orderCode,
+              ose_id: 'oseId' in by ? by.oseId : '',
+              recaptcha_token: recaptchaToken,
+            },
+          );
+        } catch (err) {
+          // Shalom responde "No se encontró la orden de servicio."
+          if (err instanceof UpstreamError && err.getStatus() === 400 && /no se encontr/i.test(err.message)) {
+            return null;
+          }
+          throw err;
         }
-        throw err;
-      }
-      const oseId = found?.data?.ose_id;
-      if (!oseId) return null;
-      const status = await post<{ message?: string; data?: Record<string, any> }>('rastrea/estados', { ose_id: String(oseId) }, headers);
-      return { oseId: String(oseId), search: found.data ?? {}, message: status?.message, data: status?.data ?? null };
-    });
+        const oseId = found?.data?.ose_id;
+        if (!oseId) return null;
+        const status = await post<{ message?: string; data?: Record<string, any> }>('rastrea/estados', { ose_id: String(oseId) });
+        return { oseId: String(oseId), search: found.data ?? {}, message: status?.message, data: status?.data ?? null };
+      },
+      auth?.enabled ? (post) => auth.loginInSession(post, userId) : undefined,
+    );
     if (found) this.lastFoundAt = Date.now();
     return found;
   }
