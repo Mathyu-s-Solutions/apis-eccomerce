@@ -306,20 +306,42 @@ export class ShalomService implements CourierAdapter {
    * resolvimos con su guía y clave), nunca enumerarlos. Ver docs/investigacion-upstreams.md §1.1 y §4.
    */
   async statusByOseId(oseId: string, trackingNumber = oseId, userId?: string): Promise<TrackingResult | null> {
+    // Shalom Pro primero: si es una guía del cliente, se rastrea con su cuenta (sin captcha).
+    const own = await this.proFirst(userId, { oseId });
+    if (own) return { ...own.tracking, trackingNumber };
     try {
       const found = await this.lookupCached(oseId, { oseId }, undefined, userId);
       return found && ShalomService.toResult(found, trackingNumber);
     } catch (err) {
-      const own = await this.fromPro(err, userId, { oseId });
-      return own && { ...own.tracking, trackingNumber };
+      const fallback = await this.fromPro(err, userId, { oseId });
+      return fallback && { ...fallback.tracking, trackingNumber };
     }
   }
 
   /**
-   * El rastreo público de Shalom no respondió (bloqueado, pausado, limitando): si la guía la creó
-   * este cliente con POST /v1/shalom/shipments, se lee de la cuenta de Shalom Pro que la creó. Si
-   * no se puede, el 503 dice por qué (`detail.reason`) y qué hacer. `null` no sale de aquí: que la
-   * guía no exista lo dice el rastreo público.
+   * Shalom Pro primero: si la guía la creó este cliente con POST /v1/shalom/shipments, se lee de la
+   * cuenta de Shalom Pro que la creó (con su sesión, sin captcha), aunque el rastreo público esté
+   * caído, pausado o bloqueado por el reCAPTCHA. Solo devuelve algo cuando la guía es del cliente y
+   * aparece en su cuenta ('found'); en cualquier otro caso (no es suya, la cuenta se desconectó, no
+   * está listada, o Shalom Pro no respondió) devuelve `null` y el rastreo sigue por la web pública.
+   */
+  private async proFirst(userId: string | undefined, by: { oseId: string } | { orderNumber: string }): Promise<TrackedGuide | null> {
+    if (!this.pro || !userId) return null;
+    let r: Awaited<ReturnType<ShalomProService['trackOwn']>>;
+    try {
+      r = await this.pro.trackOwn(userId, by);
+    } catch (err) {
+      this.logger.warn(`Rastreo por Shalom Pro (primero) de ${userId}: ${String(err)}`);
+      return null;
+    }
+    return r.kind === 'found' ? { oseId: r.oseId, tracking: r.tracking } : null;
+  }
+
+  /**
+   * El rastreo público de Shalom no respondió (bloqueado, pausado, limitando) y la guía no se
+   * resolvió antes con Shalom Pro (`proFirst`): si la creó este cliente con POST /v1/shalom/shipments
+   * con una cuenta que ya no está conectada o que no la lista, el 503 dice por qué (`detail.reason`)
+   * y qué hacer. `null` no sale de aquí: que la guía no exista lo dice el rastreo público.
    */
   private async fromPro(err: unknown, userId: string | undefined, by: { oseId: string } | { orderNumber: string }): Promise<TrackedGuide> {
     if (!this.pro || !(err instanceof UpstreamError) || err.getStatus() < 500) throw err;
@@ -374,6 +396,10 @@ export class ShalomService implements CourierAdapter {
    * no tiene esa guía con esa clave.
    */
   async trackGuide(query: TrackQuery, opts: { maxWaitMs?: number; userId?: string } = {}): Promise<TrackedGuide | null> {
+    // Shalom Pro primero: las guías creadas con la API se rastrean con la cuenta que las creó, sin
+    // captcha (y aunque el rastreo público esté caído). Las demás siguen por la web pública.
+    const own = await this.proFirst(opts.userId, { orderNumber: query.orderNumber });
+    if (own) return own;
     try {
       return await this.trackGuidePublic(query, opts);
     } catch (err) {

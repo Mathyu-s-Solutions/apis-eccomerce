@@ -164,9 +164,16 @@ describe('rastreo con el rastreo público de Shalom bloqueado', () => {
     expect(body.message).toContain('Shalom Pro respondió 500.');
   });
 
-  it('si Shalom dice que la guía no existe, es 404: no se mira Shalom Pro', async () => {
-    const { asked, shalom } = setup({ kind: 'found', oseId: '1', tracking: proTracking }, { found: false });
+  it('una guía ajena que Shalom dice que no existe es 404 (Shalom Pro primero dijo que no era del cliente)', async () => {
+    const { asked, shalom } = setup({ kind: 'not-own' }, { found: false });
     expect(await shalom.track(guide, { userId: 'u1' })).toBeNull();
-    expect(asked).toEqual([]);
+    // Se consultó Shalom Pro primero (no era del cliente) y luego el rastreo público, que no la tiene.
+    expect(asked).toEqual([{ userId: 'u1', by: { orderNumber: '87654321' } }]);
+  });
+
+  it('una guía del cliente se rastrea con su cuenta aunque el rastreo público no la tenga', async () => {
+    // Shalom Pro primero: ni siquiera se llega a consultar el rastreo público.
+    const { shalom } = setup({ kind: 'found', oseId: '1', tracking: proTracking }, { found: false });
+    expect(await shalom.track(guide, { userId: 'u1' })).toMatchObject({ source: 'shalom-pro' });
   });
 });
