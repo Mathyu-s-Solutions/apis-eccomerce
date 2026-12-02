@@ -169,6 +169,16 @@ export class ShalomBrowserTracker implements OnModuleDestroy {
     const { email, password } = this.config.shalom.tracking;
     this.browser = await chromium.launch({ headless: true, proxy: this.stickyProxy() });
     this.context = await this.browser.newContext({ locale: 'es-PE', timezoneId: 'America/Lima', userAgent: UA });
+    // Ahorra ancho de banda del proxy (DataImpulse cobra por GB): no baja imágenes, fuentes, media ni
+    // analítica — nada de eso hace falta para rastrear. El reCAPTCHA (sus scripts) nunca se bloquea.
+    await this.context.route('**/*', (route) => {
+      const req = route.request();
+      if (/\/recaptcha\/|gstatic\.com\/recaptcha/.test(req.url())) return route.continue();
+      const type = req.resourceType();
+      if (type === 'image' || type === 'media' || type === 'font') return route.abort();
+      if (/googletagmanager\.com|google-analytics\.com|doubleclick\.net|\/analytics/.test(req.url())) return route.abort();
+      return route.continue();
+    });
     const page = await this.context.newPage();
     let loginStatus: number | undefined;
     const onRes = (r: { url(): string; status(): number }) => {
