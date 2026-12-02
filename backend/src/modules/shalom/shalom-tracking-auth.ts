@@ -166,7 +166,7 @@ export class ShalomTrackingAuth {
     const pending = this.logins.get(creds.key);
     if (pending) return pending;
     const run = (async () => {
-      const recaptcha = await this.captcha.getToken('rastrea_login');
+      const recaptcha = await this.captcha.getToken('login', 'pro');
       const res = await this.web.post<{ data?: { token?: { access_token?: string; expires_in?: number } } }>('pro/login', {
         email: creds.email,
         password: creds.password,
