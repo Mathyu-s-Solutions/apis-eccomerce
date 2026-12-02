@@ -52,6 +52,8 @@ export const envSchema = z.object({
   // URL del servicio remoto de captcha (captcha-service.mjs). Solo para SHALOM_CAPTCHA_PROVIDER=remote.
   SHALOM_CAPTCHA_REMOTE_URL: z.preprocess((v) => (v === '' ? undefined : v), z.string().url().optional()),
   SHALOM_CAPTCHA_REMOTE_SECRET: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
+  // Proxy HTTP para Playwright (captcha local). Ej: http://user:pass@proxy.packetstream.io:31112
+  SHALOM_CAPTCHA_PROXY_URL: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
   SHALOM_CAPTCHA_HEADLESS: z
     .enum(['true', 'false'])
     .default('true')

@@ -71,6 +71,7 @@ export interface AppConfig {
       pageTtlMs: number;
       remoteUrl?: string;
       remoteSecret?: string;
+      proxyUrl?: string;
     };
   };
 }
@@ -139,6 +140,7 @@ export function buildConfig(env: Env): AppConfig {
         pageTtlMs: env.SHALOM_CAPTCHA_PAGE_TTL_MS,
         remoteUrl: env.SHALOM_CAPTCHA_REMOTE_URL,
         remoteSecret: env.SHALOM_CAPTCHA_REMOTE_SECRET,
+        proxyUrl: env.SHALOM_CAPTCHA_PROXY_URL,
       },
     },
   };

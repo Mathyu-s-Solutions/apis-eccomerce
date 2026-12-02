@@ -150,7 +150,7 @@ export class PlaywrightCaptchaProvider
 
   private async launch(): Promise<void> {
     const { captcha } = this.config.shalom;
-    this.logger.log(`Lanzando Chromium (headless=${captcha.headless}, pool=${captcha.poolSize})`);
+    this.logger.log(`Lanzando Chromium (headless=${captcha.headless}, pool=${captcha.poolSize}, proxy=${captcha.proxyUrl ? 'sí' : 'no'})`);
     this.browser = await chromium.launch({
       headless: captcha.headless,
       args: [
@@ -161,6 +161,7 @@ export class PlaywrightCaptchaProvider
         // Resolución de escritorio real (headless por defecto usa 800×600).
         '--window-size=1920,1080',
       ],
+      ...(captcha.proxyUrl ? { proxy: { server: captcha.proxyUrl } } : {}),
     });
     this.context = await this.browser.newContext({
       userAgent: UA,

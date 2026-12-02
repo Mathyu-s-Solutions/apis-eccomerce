@@ -18,6 +18,7 @@ const PORT    = Number(process.env.PORT ?? 3001);
 const SECRET  = process.env.CAPTCHA_SERVICE_SECRET ?? '';
 const HEADLESS = process.env.SHALOM_HEADLESS !== 'false';
 const POOL_SIZE = Number(process.env.SHALOM_POOL_SIZE ?? 1);
+const PROXY_URL = process.env.CAPTCHA_PROXY_URL ?? ''; // e.g. http://user:pass@proxy.packetstream.io:31112
 const NAV_MS  = 30_000;
 const TOKEN_MS = 25_000;
 const PAGE_TTL_MS = 5 * 60_000;
@@ -37,15 +38,17 @@ const slots  = []; // { page, site, navigatedAt, busy }
 let launching = null;
 
 async function launch() {
-  console.log(`[captcha] Lanzando Chromium headless=${HEADLESS} pool=${POOL_SIZE}`);
-  browser = await chromium.launch({
+  console.log(`[captcha] Lanzando Chromium headless=${HEADLESS} pool=${POOL_SIZE} proxy=${PROXY_URL ? 'sí' : 'no'}`);
+  const launchOpts = {
     headless: HEADLESS,
     args: [
       '--disable-dev-shm-usage',
       '--disable-blink-features=AutomationControlled',
       '--window-size=1920,1080',
     ],
-  });
+  };
+  if (PROXY_URL) launchOpts.proxy = { server: PROXY_URL };
+  browser = await chromium.launch(launchOpts);
   context = await browser.newContext({
     userAgent: UA,
     locale: 'es-PE',
