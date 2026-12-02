@@ -72,6 +72,7 @@ export interface AppConfig {
       remoteUrl?: string;
       remoteSecret?: string;
       proxyUrl?: string;
+      surfsky?: { apiKey: string; apiHost: string };
     };
   };
 }
@@ -141,6 +142,7 @@ export function buildConfig(env: Env): AppConfig {
         remoteUrl: env.SHALOM_CAPTCHA_REMOTE_URL,
         remoteSecret: env.SHALOM_CAPTCHA_REMOTE_SECRET,
         proxyUrl: env.SHALOM_CAPTCHA_PROXY_URL,
+        ...(env.SURFSKY_API_KEY ? { surfsky: { apiKey: env.SURFSKY_API_KEY, apiHost: env.SURFSKY_API_HOST ?? 'https://api-us1.surfsky.io' } } : {}),
       },
     },
   };
