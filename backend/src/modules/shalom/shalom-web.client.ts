@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { ProxyAgent } from 'undici';
+import { fetch as undiciFetch, ProxyAgent } from 'undici';
 import { CONFIG_TOKEN, type AppConfig } from '../../config/configuration';
 import { UpstreamError } from '../../common/errors/upstream.error';
 
@@ -237,7 +237,7 @@ export class ShalomWebClient {
     const sessionKey = crypto.randomBytes(32).toString('base64');
     let res: Response;
     try {
-      res = await fetch(`${this.base}${SESSION_ROUTE}`, {
+      res = await (this.proxy ? undiciFetch : fetch)(`${this.base}${SESSION_ROUTE}`, {
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
         dispatcher: this.proxy,
         headers: {
@@ -290,7 +290,7 @@ export class ShalomWebClient {
     this.assertOpen(clean);
     let res: Response;
     try {
-      res = await fetch(`${this.base}/api/v1/web${clean}`, {
+      res = await (this.proxy ? undiciFetch : fetch)(`${this.base}/api/v1/web${clean}`, {
         method: 'POST',
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
         dispatcher: this.proxy,
