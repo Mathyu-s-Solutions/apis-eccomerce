@@ -51,7 +51,9 @@
     "slug": "factura-al-credito-con-cuotas",
     "site": "sunat",
     "keyword": "factura al crédito con cuotas sunat",
-    "angle": "Cómo emitir una factura con forma de pago al crédito y su cronograma de cuotas con el campo cuotas, y cómo corregir las fechas después con una nota de crédito tipo 13."
+    "angle": "Cómo emitir una factura con forma de pago al crédito y su cronograma de cuotas con el campo cuotas, y cómo corregir las fechas después con una nota de crédito tipo 13.",
+    "skip": true,
+    "review": "pendiente en su rama"
   },
   {
     "slug": "precio-con-igv-en-factura-electronica",
