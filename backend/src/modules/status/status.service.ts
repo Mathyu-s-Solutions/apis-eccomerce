@@ -27,6 +27,12 @@ const NIL_CLIENT = '00000000-0000-0000-0000-000000000000';
 const NO_GUIDE: LookupBy = { orderNumber: '99999999', orderCode: 'ZZZZ' };
 /** Un rastreo completo de un cliente en estos minutos cuenta como chequeo del rastreo. */
 const TRACKED_RECENTLY_MS = 5 * 60_000;
+/**
+ * Modo navegador (pasivo): el chequeo del rastreo no hace una búsqueda propia para no gastar
+ * DataImpulse. Se marca "up" si se rastreó una guía completa en esta ventana —algo más que un
+ * turno del worker (30 min), para que el rastreo de suscripciones del tick anterior cuente—.
+ */
+const PASSIVE_TRACKED_MS = 35 * 60_000;
 
 export type StatusSummary =
   | { skipped: 'sin base de datos' }
@@ -197,7 +203,15 @@ export class StatusService {
       },
     ];
 
-    if (shalom.captchaProvider !== 'none') {
+    if (shalom.trackingMode === 'browser') {
+      // Modo navegador: el chequeo es PASIVO para no gastar DataImpulse en una búsqueda hecha
+      // solo para /status. Se marca "up" si se rastreó una guía completa en el último turno (un
+      // cliente, o el tick de suscripciones, que ya pagan ese rastreo); si no, no se registra el
+      // chequeo y /status lo muestra en gris ("sin datos recientes"). Nunca busca por su cuenta.
+      if (this.shalom.trackedRecently(PASSIVE_TRACKED_MS)) {
+        probes.push({ id: 'shalom-tracking', run: async () => {} });
+      }
+    } else if (shalom.captchaProvider !== 'none') {
       probes.push({
         // El rastreo completo de una guía real (captcha, rastrea/buscar y rastrea/estados en la
         // misma sesión), sin cachés. shalom-web solo prueba la sesión: siguió en verde los días
@@ -238,9 +252,10 @@ export class StatusService {
   }
 
   /**
-   * Las guías con las que se prueba el rastreo de Shalom: SHALOM_STATUS_GUIDE o, sin ella, las
-   * dos que Shalom encontró más recientemente en los últimos 30 días (solo su ose_id; de ellas
-   * no se guarda ni se muestra nada).
+   * Las guías con las que se prueba el rastreo de Shalom (solo modo captcha legacy; el modo
+   * navegador no busca por su cuenta): SHALOM_STATUS_GUIDE o, sin ella, las dos que Shalom
+   * encontró más recientemente en los últimos 30 días (solo su ose_id; de ellas no se guarda
+   * ni se muestra nada).
    */
   private async trackingGuides(): Promise<LookupBy[]> {
     const configured = this.config.shalom.statusGuide;
