@@ -56,6 +56,66 @@
     "review": "pendiente en su rama"
   },
   {
+    "slug": "rastrear-envios-olva-por-api",
+    "site": "olva",
+    "keyword": "olva courier tracking api",
+    "angle": "Cómo consultar el estado de una guía de Olva Courier desde tu sistema, qué historial de eventos devuelve la API y cómo mostrarlo en la página del pedido."
+  },
+  {
+    "slug": "rastrear-envios-shalom-por-api",
+    "site": "shalom",
+    "keyword": "rastrear envío shalom api",
+    "angle": "Cómo mostrar el estado de un envío de Shalom en tu tienda con número de orden y código, qué estados normalizados devuelve la API y cómo rastrear varias guías a la vez."
+  },
+  {
+    "slug": "cotizar-envio-olva-por-ubigeo",
+    "site": "olva",
+    "keyword": "cotizar envío olva",
+    "angle": "Cómo calcular el costo de un envío de Olva por ubigeo de origen y destino y peso, con el endpoint /quote, y cómo armar los selectores de departamento, provincia y distrito."
+  },
+  {
+    "slug": "cotizar-envio-shalom",
+    "site": "shalom",
+    "keyword": "cotizar envío shalom",
+    "angle": "Cómo calcular en el checkout el costo de un envío por Shalom entre dos agencias, terrestre o aéreo y con o sin entrega a domicilio, con el endpoint /quote."
+  },
+  {
+    "slug": "rastreo-masivo-de-guias-olva",
+    "site": "olva",
+    "keyword": "rastreo masivo olva",
+    "angle": "Cómo actualizar el estado de muchos pedidos de Olva a la vez con el rastreo en lote (hasta 50 guías por llamada) y un job diario."
+  },
+  {
+    "slug": "agencia-shalom-mas-cercana-en-el-checkout",
+    "site": "shalom",
+    "keyword": "agencia shalom más cercana",
+    "angle": "Cómo dejar que el cliente elija en el checkout la agencia de Shalom donde recoge su pedido: lista por departamento y búsqueda por cercanía con /agencies/search."
+  },
+  {
+    "slug": "ubigeo-inei-para-envios",
+    "site": "olva",
+    "keyword": "ubigeo inei lista para ecommerce",
+    "angle": "Qué es el ubigeo, por qué tu checkout debería guardar el código y no solo el nombre del distrito, y cómo obtener departamentos, provincias y distritos por API."
+  },
+  {
+    "slug": "webhooks-de-envios-shalom",
+    "site": "shalom",
+    "keyword": "notificar estado de envío shalom al cliente",
+    "angle": "Cómo enterarte cuando un envío de Shalom cambia de estado sin consultar cada rato: vigilar la guía, recibir el webhook firmado, verificar la firma y avisarle al cliente."
+  },
+  {
+    "slug": "oficinas-olva-en-el-checkout",
+    "site": "olva",
+    "keyword": "agencias olva courier cerca de mí",
+    "angle": "Cómo mostrar al cliente las oficinas de Olva más cercanas a su ubicación para recoger su pedido, con /agencies/search y un mapa sencillo."
+  },
+  {
+    "slug": "integrar-shalom-en-woocommerce",
+    "site": "shalom",
+    "keyword": "shalom woocommerce",
+    "angle": "Cómo conectar una tienda WooCommerce con Shalom vía API: agencias en el checkout, costo del envío y rastreo en la página del pedido, con código PHP/JS de ejemplo y sin plugins de terceros."
+  },
+  {
     "slug": "precio-con-igv-en-factura-electronica",
     "site": "sunat",
     "keyword": "precio con igv incluido factura electrónica",
@@ -78,66 +138,6 @@
     "site": "sunat",
     "keyword": "probar facturación electrónica sunat beta",
     "angle": "Cómo probar la emisión sin certificado ni costo contra SUNAT beta, qué cambia al pasar a producción (certificado digital y credenciales) y una lista de pruebas antes de salir en vivo."
-  },
-  {
-    "slug": "rastrear-envios-shalom-por-api",
-    "site": "shalom",
-    "keyword": "rastrear envío shalom api",
-    "angle": "Cómo mostrar el estado de un envío de Shalom en tu tienda con número de orden y código, qué estados normalizados devuelve la API y cómo rastrear varias guías a la vez."
-  },
-  {
-    "slug": "cotizar-envio-shalom",
-    "site": "shalom",
-    "keyword": "cotizar envío shalom",
-    "angle": "Cómo calcular en el checkout el costo de un envío por Shalom entre dos agencias, terrestre o aéreo y con o sin entrega a domicilio, con el endpoint /quote."
-  },
-  {
-    "slug": "agencia-shalom-mas-cercana-en-el-checkout",
-    "site": "shalom",
-    "keyword": "agencia shalom más cercana",
-    "angle": "Cómo dejar que el cliente elija en el checkout la agencia de Shalom donde recoge su pedido: lista por departamento y búsqueda por cercanía con /agencies/search."
-  },
-  {
-    "slug": "webhooks-de-envios-shalom",
-    "site": "shalom",
-    "keyword": "notificar estado de envío shalom al cliente",
-    "angle": "Cómo enterarte cuando un envío de Shalom cambia de estado sin consultar cada rato: vigilar la guía, recibir el webhook firmado, verificar la firma y avisarle al cliente."
-  },
-  {
-    "slug": "integrar-shalom-en-woocommerce",
-    "site": "shalom",
-    "keyword": "shalom woocommerce",
-    "angle": "Cómo conectar una tienda WooCommerce con Shalom vía API: agencias en el checkout, costo del envío y rastreo en la página del pedido, con código PHP/JS de ejemplo y sin plugins de terceros."
-  },
-  {
-    "slug": "rastrear-envios-olva-por-api",
-    "site": "olva",
-    "keyword": "olva courier tracking api",
-    "angle": "Cómo consultar el estado de una guía de Olva Courier desde tu sistema, qué historial de eventos devuelve la API y cómo mostrarlo en la página del pedido."
-  },
-  {
-    "slug": "cotizar-envio-olva-por-ubigeo",
-    "site": "olva",
-    "keyword": "cotizar envío olva",
-    "angle": "Cómo calcular el costo de un envío de Olva por ubigeo de origen y destino y peso, con el endpoint /quote, y cómo armar los selectores de departamento, provincia y distrito."
-  },
-  {
-    "slug": "rastreo-masivo-de-guias-olva",
-    "site": "olva",
-    "keyword": "rastreo masivo olva",
-    "angle": "Cómo actualizar el estado de muchos pedidos de Olva a la vez con el rastreo en lote (hasta 50 guías por llamada) y un job diario."
-  },
-  {
-    "slug": "ubigeo-inei-para-envios",
-    "site": "olva",
-    "keyword": "ubigeo inei lista para ecommerce",
-    "angle": "Qué es el ubigeo, por qué tu checkout debería guardar el código y no solo el nombre del distrito, y cómo obtener departamentos, provincias y distritos por API."
-  },
-  {
-    "slug": "oficinas-olva-en-el-checkout",
-    "site": "olva",
-    "keyword": "agencias olva courier cerca de mí",
-    "angle": "Cómo mostrar al cliente las oficinas de Olva más cercanas a su ubicación para recoger su pedido, con /agencies/search y un mapa sencillo."
   },
   {
     "slug": "envios-y-facturacion-para-tienda-online-peru",
