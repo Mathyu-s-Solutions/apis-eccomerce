@@ -28,13 +28,17 @@ export function siteIcons(id: SiteId): Metadata['icons'] {
 
 /**
  * Metadata de una página pública: título, descripción, canonical y la tarjeta que se ve
- * al compartir el link (Open Graph y X). Sin `title`, queda el título por defecto del sitio.
+ * al compartir el link (Open Graph y X). Sin `title`, queda el título por defecto del sitio;
+ * `absoluteTitle` va tal cual, sin el " · {sitio}" de la plantilla (la portada).
  */
-export function pageMetadata(site: Site, page: { title?: string; description: string; path: string }): Metadata {
-  const fullTitle = page.title ? `${page.title} · ${site.name}` : `${site.name} — ${site.tagline}`;
+export function pageMetadata(
+  site: Site,
+  page: { title?: string; absoluteTitle?: string; description: string; path: string },
+): Metadata {
+  const fullTitle = page.absoluteTitle ?? (page.title ? `${page.title} · ${site.name}` : `${site.name} — ${site.tagline}`);
   const image = { url: `/brand/${site.id}/og.png`, width: 1200, height: 630, alt: `${site.name}: ${site.heroTitle}` };
   return {
-    ...(page.title ? { title: page.title } : {}),
+    ...(page.absoluteTitle ? { title: { absolute: page.absoluteTitle } } : page.title ? { title: page.title } : {}),
     description: page.description,
     alternates: { canonical: page.path },
     openGraph: {

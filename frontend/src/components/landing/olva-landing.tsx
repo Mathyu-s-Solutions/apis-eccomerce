@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 import type { Brand } from '@/lib/brands';
 import { agencyStats } from '@/lib/agency-stats';
+import { landingFaq } from '@/lib/faq';
 import { cn } from '@/lib/utils';
 import { panelHref } from '@/lib/urls';
 import { AgencyMap } from './agency-map';
@@ -9,7 +10,7 @@ import { BatchRoutes } from './batch-routes';
 import { CountUp, Marquee, Reveal, Stagger } from './motion';
 import { QuoteBuilder } from './quote-builder';
 import { ParcelsScene } from './scenes';
-import { container, CtaBand, DISPLAY, Features, Pricing, SectionHeading, Steps } from './sections';
+import { container, CtaBand, DISPLAY, Faq, Features, Pricing, SectionHeading, Steps } from './sections';
 
 export function OlvaLanding({ brand, apiUrl }: { brand: Brand; apiUrl: string }) {
   const stats = agencyStats('olva');
@@ -135,6 +136,7 @@ export function OlvaLanding({ brand, apiUrl }: { brand: Brand; apiUrl: string })
       <Features brand={brand} title="Todo Olva, sin pelearte con su web" />
       <Steps brand={brand} />
       <Pricing brand={brand} title="Paga solo por lo que usas" />
+      <Faq brand={brand} title="Preguntas frecuentes sobre la API de Olva" items={landingFaq(brand)} />
       <CtaBand brand={brand} title="¿Listo para integrar Olva?" text="Crea tu cuenta gratis y obtén una API key al instante. Sin tarjeta." />
     </>
   );

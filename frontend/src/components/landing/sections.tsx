@@ -1,7 +1,8 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { ArrowRight, Check } from 'lucide-react';
+import { ArrowRight, Check, ChevronDown } from 'lucide-react';
 import type { Brand, BrandId } from '@/lib/brands';
+import type { FaqItem } from '@/lib/faq';
 import { BUNDLES, PLANS, bundleListPrice, fairUse, PRODUCT_NAME, shownPlans, unlimitedLabel } from '@/lib/plans';
 import { billingHref, panelHref } from '@/lib/urls';
 import { cn, formatNumber } from '@/lib/utils';
@@ -238,6 +239,34 @@ export function Pricing({ brand, title }: { brand: Brand; title: string }) {
           Pagas con Yape o Plin, subes tu comprobante y activamos tu plan al validarlo. Con la misma cuenta usas las demás APIs.
           <span className="mt-1 block text-[13px]">{fairUse(brand.id)}</span>
         </p>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * Preguntas frecuentes con <details>: las respuestas van en el HTML (Google las lee sin
+ * abrirlas) y se despliegan sin JavaScript. Las mismas van como FAQPage en el JSON-LD.
+ */
+export function Faq({ brand, title, items }: { brand: Brand; title: string; items: FaqItem[] }) {
+  if (!items.length) return null;
+  return (
+    <section id="preguntas" className="bg-white py-24">
+      <div className={cn(container, 'flex flex-col gap-10')}>
+        <Reveal>
+          <SectionHeading brand={brand} eyebrow="Preguntas frecuentes" title={title} />
+        </Reveal>
+        <div className="flex flex-col divide-y divide-[#E6E8EF] border-y border-[#E6E8EF]">
+          {items.map((item, i) => (
+            <details key={item.q} className="group py-5" open={i === 0}>
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-6 text-lg font-bold [&::-webkit-details-marker]:hidden">
+                <h3>{item.q}</h3>
+                <ChevronDown size={22} aria-hidden className="shrink-0 text-[var(--accent)] transition-transform group-open:rotate-180" />
+              </summary>
+              <p className="mt-3 max-w-3xl text-[17px] leading-relaxed text-[var(--muted)]">{item.a}</p>
+            </details>
+          ))}
+        </div>
       </div>
     </section>
   );

@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { getSite } from '@/lib/brand-server';
 import { HUB, type Site } from '@/lib/brands';
+import { faqLd, landingFaq } from '@/lib/faq';
 import { PLANS, shownPlans } from '@/lib/plans';
 import { jsonLd, pageMetadata, requestOrigin } from '@/lib/seo';
 import { HubLanding } from '@/components/landing/hub-landing';
@@ -10,12 +11,16 @@ import { SunatLanding } from '@/components/landing/sunat-landing';
 
 export async function generateMetadata(): Promise<Metadata> {
   const site = await getSite();
-  return pageMetadata(site, { description: site.heroSubtitle, path: '/' });
+  const seo = site.id === 'hub' ? undefined : site.seo;
+  return pageMetadata(site, { absoluteTitle: seo?.title, description: seo?.description ?? site.heroSubtitle, path: '/' });
 }
 
-/** Datos estructurados para buscadores: quién lo ofrece y, en cada API, sus planes. */
+/**
+ * Datos estructurados para buscadores: quién lo ofrece y, en cada API, sus planes, la API
+ * con sus otros nombres ("API de Olva", "Olva Courier API") y las preguntas frecuentes.
+ */
 function structuredData(site: Site, origin: string) {
-  const organization = { '@type': 'Organization', name: "Mathyu's Solutions", url: origin, logo: `${origin}/brand/hub/apple-icon.png` };
+  const organization = { '@type': 'Organization', '@id': `${origin}/#org`, name: "Mathyu's Solutions", url: origin, logo: `${origin}/brand/hub/apple-icon.png` };
   if (site.id === 'hub') {
     return {
       '@context': 'https://schema.org',
@@ -23,24 +28,45 @@ function structuredData(site: Site, origin: string) {
     };
   }
   const paid = PLANS[site.id].filter((p) => p.pricedPen > 0).map((p) => p.pricedPen);
+  const description = site.seo?.description ?? site.heroSubtitle;
+  const alternateName = site.seo?.alternateNames;
+  const faq = landingFaq(site);
   return {
     '@context': 'https://schema.org',
-    '@type': 'SoftwareApplication',
-    name: site.name,
-    description: site.heroSubtitle,
-    url: origin,
-    applicationCategory: 'DeveloperApplication',
-    operatingSystem: 'Web',
-    inLanguage: 'es-PE',
-    image: `${origin}/brand/${site.id}/og.png`,
-    publisher: organization,
-    offers: {
-      '@type': 'AggregateOffer',
-      priceCurrency: 'PEN',
-      lowPrice: 0,
-      highPrice: Math.max(...paid),
-      offerCount: shownPlans(site.id).length,
-    },
+    '@graph': [
+      organization,
+      {
+        '@type': 'SoftwareApplication',
+        name: site.name,
+        ...(alternateName ? { alternateName } : {}),
+        description,
+        url: origin,
+        applicationCategory: 'DeveloperApplication',
+        operatingSystem: 'Web',
+        inLanguage: 'es-PE',
+        image: `${origin}/brand/${site.id}/og.png`,
+        publisher: { '@id': organization['@id'] },
+        offers: {
+          '@type': 'AggregateOffer',
+          priceCurrency: 'PEN',
+          lowPrice: 0,
+          highPrice: Math.max(...paid),
+          offerCount: shownPlans(site.id).length,
+        },
+      },
+      {
+        '@type': 'WebAPI',
+        name: site.name,
+        ...(alternateName ? { alternateName } : {}),
+        description,
+        url: origin,
+        documentation: `${origin}/docs`,
+        termsOfService: `${origin}/terminos`,
+        provider: { '@id': organization['@id'] },
+        areaServed: { '@type': 'Country', name: 'Perú' },
+      },
+      ...(faq.length ? [faqLd(faq)] : []),
+    ],
   };
 }
 

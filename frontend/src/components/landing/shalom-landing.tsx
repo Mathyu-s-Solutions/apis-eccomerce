@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { ArrowRight, Check } from 'lucide-react';
 import type { Brand } from '@/lib/brands';
 import { agencyStats } from '@/lib/agency-stats';
+import { landingFaq } from '@/lib/faq';
 import { cn } from '@/lib/utils';
 import { panelHref } from '@/lib/urls';
 import { freePlan } from '@/lib/plans';
@@ -9,7 +10,7 @@ import { AgencyMap } from './agency-map';
 import { CodeTabs } from './code-tabs';
 import { CountUp, Marquee, Reveal, Stagger } from './motion';
 import { PeruScene } from './scenes';
-import { container, CtaBand, DISPLAY, Features, Pricing, SectionHeading, Steps } from './sections';
+import { container, CtaBand, DISPLAY, Faq, Features, Pricing, SectionHeading, Steps } from './sections';
 import { TrackDemo } from './track-demo';
 
 const k = (s: string) => <span className="text-[#A9C8FF]">{s}</span>;
@@ -29,7 +30,7 @@ export function ShalomLanding({ brand, apiUrl }: { brand: Brand; apiUrl: string 
               Rastreo, agencias, cotización y webhooks de Shalom
             </span>
             <h1 className={cn('text-[clamp(40px,5.2vw,66px)] leading-[1.04]', DISPLAY.shalom)}>
-              {brand.heroTitle} <span className="text-[var(--signature)]">en una sola API</span>
+              {brand.heroTitle} <span className="text-[var(--signature)]">para tu ecommerce</span>
             </h1>
             <p className="max-w-xl text-[19px] leading-relaxed text-[var(--on-dark-muted)]">{brand.heroSubtitle}</p>
             <div className="flex flex-wrap gap-3">
@@ -193,6 +194,7 @@ export function ShalomLanding({ brand, apiUrl }: { brand: Brand; apiUrl: string 
       <Features brand={brand} title="Todo lo que necesitas de Shalom" />
       <Steps brand={brand} />
       <Pricing brand={brand} title="Paga solo por lo que usas" />
+      <Faq brand={brand} title="Preguntas frecuentes sobre la API de Shalom" items={landingFaq(brand)} />
       <CtaBand brand={brand} title="¿Listo para integrar Shalom?" text="Crea tu cuenta gratis y obtén una API key al instante. Sin tarjeta." />
     </>
   );

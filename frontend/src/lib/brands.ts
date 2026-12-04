@@ -85,6 +85,12 @@ export interface Brand {
   /** Errores propios de esta API (además de 401/403/429, comunes a todas). */
   errors?: { intro: string; items: ErrorDoc[]; example?: string };
   quickstart: { label: string; code: string }[];
+  /**
+   * La portada en Google: título y descripción con la búsqueda tal cual la escribe la gente
+   * ("Olva API", "API de Olva"), y las otras formas de nombrar la API (alternateName del
+   * schema.org). Sin esto, queda "{name} — {tagline}" y la descripción es el heroSubtitle.
+   */
+  seo?: { title: string; description: string; alternateNames: string[] };
 }
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'https://api.mathyu.dev';
@@ -120,7 +126,7 @@ export const BRANDS: Record<BrandId, Brand> = {
     owner: 'Shalom Empresarial',
     hosts: ['shalom.mathyusolutions.com'],
     tagline: 'Integra Shalom en tu ecommerce',
-    heroTitle: 'Tu ecommerce, conectado a Shalom',
+    heroTitle: 'La API de Shalom',
     heroSubtitle:
       'Rastrea envíos, cotiza tarifas terrestres y aéreas, encuentra la agencia más cercana y recibe webhooks cuando cambia una guía de Shalom. Consultas ilimitadas desde S/ 25.',
     theme: {
@@ -276,6 +282,12 @@ Retry-After: 900
       { label: 'Buscar agencias en Arequipa', code: curl('/v1/shalom', 'GET', '/agencies?department=AREQUIPA') },
       { label: 'Cotizar Lima → Arequipa (aéreo)', code: curl('/v1/shalom', 'POST', '/quote', '{"origin":"220","destination":"7","air":true}') },
     ],
+    seo: {
+      title: 'Shalom API: la API de Shalom para tu ecommerce en Perú',
+      description:
+        'API de Shalom para tu tienda: rastreo de guías, más de 550 agencias, cotización terrestre y aérea, guías con Shalom Pro y webhooks. Prueba gratis.',
+      alternateNames: ['API de Shalom', 'Shalom API Perú', 'API Shalom'],
+    },
   },
   olva: {
     id: 'olva',
@@ -373,6 +385,12 @@ Retry-After: 900
       { label: 'Cotizar Lima → Arequipa', code: curl('/v1/olva', 'POST', '/quote', '{"origin":"150101","destination":"040101","shipmentType":1,"weight":0.5}') },
       { label: 'Rastrear una guía', code: curl('/v1/olva', 'POST', '/track', '{"orderNumber":"1234567890","orderCode":"26"}') },
     ],
+    seo: {
+      title: 'Olva API: la API de Olva Courier para tu ecommerce en Perú',
+      description:
+        'API de Olva Courier para tu tienda: rastreo de guías (50 por llamada), oficinas, ubigeos, cotización, registro de envíos y webhooks. Prueba gratis.',
+      alternateNames: ['API de Olva', 'API de Olva Courier', 'Olva Courier API', 'API Olva Perú'],
+    },
   },
   sunat: {
     id: 'sunat',
