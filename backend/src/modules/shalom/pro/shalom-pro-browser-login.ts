@@ -1,8 +1,10 @@
-import crypto from 'node:crypto';
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { chromium } from 'patchright';
 import { UpstreamError } from '../../../common/errors/upstream.error';
 import { CONFIG_TOKEN, type AppConfig } from '../../../config/configuration';
+import { blockUnneeded } from '../browser-block';
+import { ShalomProxyPool } from '../proxy-pool';
+import type { StickyProxy } from '../sticky-proxy';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 const SHALOM_PRO = 'shalom-pro';
@@ -19,20 +21,47 @@ const NAV_TIMEOUT_MS = 45_000;
 export class ShalomProBrowserLogin {
   private readonly logger = new Logger(ShalomProBrowserLogin.name);
 
-  constructor(@Inject(CONFIG_TOKEN) private readonly config: AppConfig) {}
+  private readonly proxies: ShalomProxyPool;
+
+  constructor(
+    @Inject(CONFIG_TOKEN) private readonly config: AppConfig,
+    @Optional() proxies?: ShalomProxyPool,
+  ) {
+    this.proxies = proxies ?? new ShalomProxyPool(config);
+  }
 
   /** Activo con modo navegador y proxy configurado. */
   get enabled(): boolean {
     return this.config.shalom.trackingMode === 'browser' && !!this.config.shalom.webProxyUrl;
   }
 
-  /** Entra con la cuenta y devuelve las cookies de la sesión. Lanza si Shalom no deja entrar. */
+  /**
+   * Entra con la cuenta y devuelve las cookies de la sesión. Lanza si Shalom no deja entrar. Si falla
+   * saliendo por el proxy principal y este resulta sin servicio (p. ej. DataImpulse sin saldo), se
+   * repite una vez por el de respaldo; un rechazo de Shalom (400: clave mala) no se repite.
+   */
   async login(email: string, password: string): Promise<Record<string, string>> {
+    const proxy = this.proxies.sticky()!;
+    try {
+      return await this.loginVia(proxy, email, password);
+    } catch (err) {
+      const rejected = err instanceof UpstreamError && err.getStatus() === 400;
+      if (!rejected && (await this.proxies.failedWith(proxy.role))) {
+        this.logger.warn('Proxy principal sin servicio en el login de Shalom Pro: se repite por el de respaldo.');
+        return this.loginVia(this.proxies.sticky()!, email, password);
+      }
+      throw err;
+    }
+  }
+
+  private async loginVia(proxy: StickyProxy, email: string, password: string): Promise<Record<string, string>> {
     const base = this.config.shalom.proBase.replace(/\/+$/, '');
-    const browser = await chromium.launch({ headless: true, proxy: this.stickyProxy() });
+    const browser = await chromium.launch({ headless: true, proxy: { server: proxy.server, username: proxy.username, password: proxy.password } });
     try {
       const ctx = await browser.newContext({ locale: 'es-PE', timezoneId: 'America/Lima', userAgent: UA });
       const page = await ctx.newPage();
+      // Sin imágenes, fuentes ni analítica: menos proxy y carga más rápida en IPs residenciales lentas.
+      if (!(await blockUnneeded(ctx, page))) this.logger.warn('No se pudo bloquear recursos del navegador (gastará más proxy).');
       let status: number | undefined;
       let body = '';
       page.on('response', async (r) => {
@@ -58,6 +87,16 @@ export class ShalomProBrowserLogin {
         for (let i = 0; i < 20 && status === undefined; i++) await page.waitForTimeout(500);
       }
       if (status === undefined) throw new UpstreamError(SHALOM_PRO, 'El login por navegador no obtuvo respuesta de Shalom Pro.', { status: 502 });
+      // Laravel deja la cookie de sesión aunque el login falle: el estado es lo que dice si entró.
+      // Sin esto, una clave mala "entraba" y el cliente veía luego "aceptó el login pero no abrió la sesión".
+      if (status >= 400) {
+        const msg = this.messageOf(this.parse(body));
+        // reCAPTCHA rechazado (422 "Verificación de seguridad fallida"), CSRF (419) o caída: reintentable.
+        if (status === 419 || status >= 500 || /verificaci[oó]n de seguridad/i.test(msg ?? '')) {
+          throw new UpstreamError(SHALOM_PRO, `Shalom Pro respondió ${status} al iniciar sesión (navegador)${msg ? `: ${msg}` : ''}.`, { status: 502 });
+        }
+        throw new UpstreamError(SHALOM_PRO, `Shalom Pro no aceptó el ingreso: ${msg ?? 'revisa el correo y la contraseña'}.`, { status: 400 });
+      }
       await page.waitForTimeout(1500);
       const jar: Record<string, string> = {};
       for (const c of await ctx.cookies()) {
@@ -73,15 +112,6 @@ export class ShalomProBrowserLogin {
     } finally {
       await browser.close().catch(() => undefined);
     }
-  }
-
-  private stickyProxy(): { server: string; username: string; password: string } {
-    const u = new URL(this.config.shalom.webProxyUrl!);
-    return {
-      server: `${u.protocol}//${u.host}`,
-      username: `${u.username}__cr.pe__sid.${crypto.randomBytes(8).toString('hex')}`,
-      password: u.password,
-    };
   }
 
   private parse(text: string): any {

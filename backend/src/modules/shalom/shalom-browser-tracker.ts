@@ -1,9 +1,11 @@
 import crypto from 'node:crypto';
-import { Inject, Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
 import { type Browser, type BrowserContext, chromium, type Page } from 'patchright';
 import { UpstreamError } from '../../common/errors/upstream.error';
 import { CONFIG_TOKEN, type AppConfig } from '../../config/configuration';
 import type { ShalomSearch } from './shalom.mapper';
+import { blockUnneeded } from './browser-block';
+import { type ProxyRole, ShalomProxyPool } from './proxy-pool';
 
 /** Una guía buscada y sus estados (misma forma que ShalomService usa internamente). */
 export interface ShalomLookup {
@@ -22,20 +24,6 @@ const SESSION_TTL_MS = 25 * 60_000;
 const NAV_TIMEOUT_MS = 45_000;
 /** Cuánto se espera la respuesta de buscar tras enviar el formulario. */
 const BUSCAR_WAIT_MS = 30_000;
-/**
- * Lo que el rastreo no necesita: no se baja, para ahorrar ancho de banda del proxy (DataImpulse
- * cobra por GB). Va por CDP (Network.setBlockedURLs) y NO con context.route: route desactiva la
- * caché HTTP de Chromium y cada búsqueda volvía a bajar ~2.1 MB de JS (con caché: ~55 KB). El
- * reCAPTCHA no entra en ningún patrón. Medido el 3-dic-2026: login 4.9 → 1.8 MB.
- */
-const BLOCKED_URLS = [
-  // Imágenes, fuentes y media.
-  '*.png*', '*.jpg*', '*.jpeg*', '*.gif*', '*.webp*', '*.svg*', '*.ico*', '*.woff*', '*.ttf*', '*.otf*', '*.mp4*', '*.webm*',
-  // Analítica y chat.
-  '*googletagmanager.com*', '*google-analytics.com*', '*doubleclick.net*', '*metricool.com*', '*botmaker.com*',
-  // La lista de agencias (2.7 MB) que la web pide al cargar; el login y el rastreo no la usan.
-  '*/api/v1/web/agencias/listar*',
-];
 
 /**
  * Rastrea guías de Shalom con un navegador real sigiloso (patchright) que sale por la IP
@@ -53,10 +41,18 @@ export class ShalomBrowserTracker implements OnModuleDestroy {
   private context?: BrowserContext;
   private page?: Page;
   private loginAt = 0;
+  /** Por cuál proxy (principal o respaldo) salió el navegador abierto. */
+  private role?: ProxyRole;
+  private readonly proxies: ShalomProxyPool;
   /** Serializa: un solo navegador, una búsqueda a la vez. */
   private chain: Promise<unknown> = Promise.resolve();
 
-  constructor(@Inject(CONFIG_TOKEN) private readonly config: AppConfig) {}
+  constructor(
+    @Inject(CONFIG_TOKEN) private readonly config: AppConfig,
+    @Optional() proxies?: ShalomProxyPool,
+  ) {
+    this.proxies = proxies ?? new ShalomProxyPool(config);
+  }
 
   /** Activo solo con modo navegador, proxy y credenciales de la plataforma. */
   get enabled(): boolean {
@@ -92,7 +88,24 @@ export class ShalomBrowserTracker implements OnModuleDestroy {
     return run;
   }
 
-  private async doLookup(by: BrowserLookupBy): Promise<ShalomLookup | null> {
+  /**
+   * Si la búsqueda falla saliendo por el proxy principal y este resulta sin servicio (p. ej. DataImpulse
+   * sin saldo), cierra el navegador y la repite una vez por el de respaldo (nuevo login).
+   */
+  private async doLookup(by: BrowserLookupBy, retried = false): Promise<ShalomLookup | null> {
+    try {
+      return await this.lookupOnce(by);
+    } catch (err) {
+      if (!retried && (await this.proxies.failedWith(this.role))) {
+        this.logger.warn('Proxy principal sin servicio durante el rastreo: se repite por el de respaldo.');
+        await this.close();
+        return this.doLookup(by, true);
+      }
+      throw err;
+    }
+  }
+
+  private async lookupOnce(by: BrowserLookupBy): Promise<ShalomLookup | null> {
     const page = await this.session();
     const cap: { key?: string; buscar?: any; estados?: any; buscarStatus?: number } = {};
     const onReq = (r: { url(): string; headers(): Record<string, string> }) => {
@@ -170,21 +183,31 @@ export class ShalomBrowserTracker implements OnModuleDestroy {
     return this.login();
   }
 
-  private stickyProxy(): { server: string; username: string; password: string } {
-    const u = new URL(this.config.shalom.webProxyUrl!);
-    return {
-      server: `${u.protocol}//${u.host}`,
-      username: `${u.username}__cr.pe__sid.${crypto.randomBytes(8).toString('hex')}`,
-      password: u.password,
-    };
+  /**
+   * Login por el proxy actual. Si falla saliendo por el principal y este resulta sin servicio, se
+   * repite una vez por el de respaldo.
+   */
+  private async login(): Promise<Page> {
+    try {
+      return await this.loginOnce();
+    } catch (err) {
+      if (await this.proxies.failedWith(this.role)) {
+        this.logger.warn('Proxy principal sin servicio en el login de rastreo: se repite por el de respaldo.');
+        return this.loginOnce();
+      }
+      throw err;
+    }
   }
 
-  private async login(): Promise<Page> {
+  private async loginOnce(): Promise<Page> {
     const { email, password } = this.config.shalom.tracking;
-    this.browser = await chromium.launch({ headless: true, proxy: this.stickyProxy() });
+    // Sesión fija con IP de Perú para todo el navegador, del proxy actual (ver proxy-pool.ts).
+    const proxy = this.proxies.sticky()!;
+    this.role = proxy.role;
+    this.browser = await chromium.launch({ headless: true, proxy: { server: proxy.server, username: proxy.username, password: proxy.password } });
     this.context = await this.browser.newContext({ locale: 'es-PE', timezoneId: 'America/Lima', userAgent: UA });
     const page = await this.context.newPage();
-    await this.blockUnneeded(page);
+    if (!(await blockUnneeded(this.context, page))) this.logger.warn('No se pudo bloquear recursos del navegador (gastará más proxy).');
     let loginStatus: number | undefined;
     const onRes = (r: { url(): string; status(): number }) => {
       if (/pro\/login/.test(r.url())) loginStatus = r.status();
@@ -215,17 +238,6 @@ export class ShalomBrowserTracker implements OnModuleDestroy {
       throw err;
     } finally {
       page.off('response', onRes as never);
-    }
-  }
-
-  /** Bloquea BLOCKED_URLS en la página. Si CDP falla, se rastrea igual (solo gasta más). */
-  private async blockUnneeded(page: Page): Promise<void> {
-    try {
-      const cdp = await this.context!.newCDPSession(page);
-      await cdp.send('Network.enable');
-      await cdp.send('Network.setBlockedURLs', { urls: BLOCKED_URLS });
-    } catch (err) {
-      this.logger.warn(`No se pudo bloquear recursos del navegador (gastará más proxy): ${String(err)}`);
     }
   }
 

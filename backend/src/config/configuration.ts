@@ -63,6 +63,11 @@ export interface AppConfig {
     trackPerMinute: number;
     /** Proxy HTTP para los requests del web client (fetch a Shalom). Ej: DataImpulse. */
     webProxyUrl?: string;
+    /** Plantilla del usuario del proxy para una sesión fija con IP de Perú (ver sticky-proxy.ts). */
+    webProxySticky?: string;
+    /** Proxy de respaldo (y su plantilla) cuando el principal no da servicio (ver proxy-pool.ts). */
+    webProxyFallbackUrl?: string;
+    webProxyFallbackSticky?: string;
     /** Cuenta de Shalom Pro de la plataforma para rastrear (ver ShalomTrackingAuth). */
     tracking: { login: boolean; email?: string; password?: string };
     /** Cómo rastrea el público arbitrario: 'browser' (patchright) o 'api' (fetch + token). */
@@ -136,6 +141,9 @@ export function buildConfig(env: Env): AppConfig {
       statusGuide: env.SHALOM_STATUS_GUIDE,
       trackPerMinute: env.SHALOM_TRACK_PER_MINUTE,
       webProxyUrl: env.SHALOM_WEB_PROXY_URL,
+      webProxySticky: env.SHALOM_WEB_PROXY_STICKY,
+      webProxyFallbackUrl: env.SHALOM_WEB_PROXY_FALLBACK_URL,
+      webProxyFallbackSticky: env.SHALOM_WEB_PROXY_FALLBACK_STICKY,
       tracking: { login: env.SHALOM_TRACKING_LOGIN, email: env.SHALOM_TRACKING_EMAIL?.trim(), password: env.SHALOM_TRACKING_PASSWORD },
       trackingMode: env.SHALOM_TRACKING_MODE,
       captcha: {

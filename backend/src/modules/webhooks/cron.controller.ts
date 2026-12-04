@@ -54,6 +54,9 @@ export class CronController {
 
     // Lo juntado en memoria desde el último tick, y relee las keys (revocadas, planes nuevos).
     await this.deferred.flush({ refresh: true });
+    // Primero el proxy de Shalom: si el principal se quedó sin saldo, el pre-calentado y el rastreo
+    // de este tick ya salen por el de respaldo. No lanza.
+    const proxies = await this.shalom.checkProxies();
     // Pre-calienta el navegador de rastreo (modo navegador): lo deja logueado para que el próximo
     // /track no arranque en frío. En paralelo con el resto; se espera al final. No lanza.
     const warmup = this.shalom.warmupTracking().catch(() => undefined);
@@ -72,6 +75,6 @@ export class CronController {
     // Mantiene vivas las sesiones de Shalom Pro (rolling session ~1 h). No lanza.
     const keepAlive = await this.shalomPro.keepAliveSessions().catch(() => null);
     await warmup;
-    return { tracking, deliveries, sunat, notifications, requestLog, neon, status: await status, keepAlive };
+    return { tracking, deliveries, sunat, notifications, requestLog, neon, status: await status, keepAlive, proxies };
   }
 }

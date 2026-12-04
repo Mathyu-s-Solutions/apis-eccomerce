@@ -1,8 +1,9 @@
 import crypto from 'node:crypto';
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { fetch as undiciFetch, ProxyAgent } from 'undici';
 import { CONFIG_TOKEN, type AppConfig } from '../../config/configuration';
 import { UpstreamError } from '../../common/errors/upstream.error';
+import { type ProxyRole, ShalomProxyPool } from './proxy-pool';
 
 const UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
@@ -26,6 +27,8 @@ interface Session {
   cookies: string[];
   /** Proxy que abrió esta sesión: todas las llamadas de ella usan el mismo (sticky session). */
   proxy?: ProxyAgent;
+  /** Cuál de los proxies (principal o respaldo) es. */
+  proxyRole?: ProxyRole;
 }
 
 /** POST dentro de una sesión de Shalom. */
@@ -71,18 +74,17 @@ export class ShalomWebClient {
   /** Rutas que Shalom cortó (429) → hasta cuándo (ms). Mientras tanto no se le llaman. */
   private readonly blockedUntil = new Map<string, number>();
 
-  private readonly proxy?: ProxyAgent;
-  /** URL base del proxy (para armar sticky sessions por isolated()). */
-  private readonly proxyUrl?: string;
+  /** Principal o respaldo (ver proxy-pool.ts). */
+  private readonly proxies: ShalomProxyPool;
 
-  constructor(@Inject(CONFIG_TOKEN) private readonly config: AppConfig) {
+  constructor(
+    @Inject(CONFIG_TOKEN) private readonly config: AppConfig,
+    @Optional() proxies?: ShalomProxyPool,
+  ) {
     // Tantas como captchas a la vez: el rastreo no va más rápido que eso.
     this.lanes = Array.from({ length: Math.max(1, config.shalom.captcha?.poolSize ?? 1) }, () => ({ session: null, busy: false, loginHeaders: {} }));
     this.trackIntervalMs = 60_000 / Math.max(1, config.shalom.trackPerMinute ?? 15);
-    if (config.shalom.webProxyUrl) {
-      this.proxyUrl = config.shalom.webProxyUrl;
-      this.proxy = new ProxyAgent(config.shalom.webProxyUrl);
-    }
+    this.proxies = proxies ?? new ShalomProxyPool(config);
   }
 
   /**
@@ -118,19 +120,32 @@ export class ShalomWebClient {
   }
 
   /**
-   * Crea un ProxyAgent con sticky session de DataImpulse: añade al username `__cr.pe` (IP
-   * residencial de Perú, que Shalom ve como un cliente real) y `__sid.<hex>` (misma IP de salida
-   * para todo el ID). Así openSession + login + buscar/estados de un mismo isolated() salen por la
-   * misma IP peruana. Formato documentado en dataimpulse.com/blog/sticky-vs-rotating-sessions.
+   * Un ProxyAgent con sesión fija e IP residencial de Perú (que Shalom ve como un cliente real), del
+   * proxy actual (principal, o respaldo si el principal no da servicio) y en su formato (ver
+   * sticky-proxy.ts). Así openSession + login + buscar/estados de un mismo isolated() salen por la
+   * misma IP peruana. `undefined` sin proxy: directo.
    */
-  private makeStickyProxy(): ProxyAgent | undefined {
-    if (!this.proxyUrl) return undefined;
+  private makeStickyProxy(): { agent: ProxyAgent; role: ProxyRole } | undefined {
     try {
-      const u = new URL(this.proxyUrl);
-      u.username = `${u.username}__cr.pe__sid.${crypto.randomBytes(8).toString('hex')}`;
-      return new ProxyAgent(u.toString());
-    } catch {
-      return this.proxy;
+      const s = this.proxies.sticky();
+      return s && { agent: new ProxyAgent(s.url), role: s.role };
+    } catch (err) {
+      this.logger.warn(`Proxy mal configurado, se sale directo: ${String(err)}`);
+      return undefined;
+    }
+  }
+
+  /**
+   * Abre una sesión por el proxy actual. Si falla saliendo por el principal y este resulta sin
+   * servicio (p. ej. DataImpulse sin saldo), reintenta una vez por el de respaldo.
+   */
+  private async openSessionViaProxy(): Promise<Session> {
+    const first = this.makeStickyProxy();
+    try {
+      return await this.openSession(first);
+    } catch (err) {
+      if (first && (await this.proxies.failedWith(first.role))) return this.openSession(this.makeStickyProxy());
+      throw err;
     }
   }
 
@@ -142,7 +157,9 @@ export class ShalomWebClient {
   /** La sesión compartida (agencias, ubicaciones, tarifas): se renueva al vencer. */
   private async ensureSession(): Promise<Session> {
     if (ShalomWebClient.fresh(this.session, 5)) return this.session;
-    this.session = await this.openSession();
+    // Con proxy, también fija y por Perú: la URL a secas en algunos proveedores (Geonode) sale por
+    // cualquier país, o es un puerto que exige sesión.
+    this.session = await this.openSessionViaProxy();
     return this.session;
   }
 
@@ -169,7 +186,7 @@ export class ShalomWebClient {
         lane.session = null;
         lane.loginHeaders = {};
         // Sticky session: mismo proxy (misma IP de salida) para openSession + login + buscar/estados.
-        lane.session = await this.openSession(this.makeStickyProxy());
+        lane.session = await this.openSessionViaProxy();
         if (loginFn) {
           const s = lane.session;
           try {
@@ -255,7 +272,8 @@ export class ShalomWebClient {
     return new UpstreamError(this.UPSTREAM, message, { cause: err });
   }
 
-  private async openSession(proxy = this.proxy): Promise<Session> {
+  private async openSession(via?: { agent: ProxyAgent; role: ProxyRole }): Promise<Session> {
+    const proxy = via?.agent;
     this.assertOpen(SESSION_ROUTE);
     const now = Math.floor(Date.now() / 1000);
     const sessionKey = crypto.randomBytes(32).toString('base64');
@@ -293,6 +311,7 @@ export class ShalomWebClient {
       expiresAt: body.expiresAt ?? now + 120,
       cookies: cookies.map((c) => c.split(';')[0]),
       proxy,
+      proxyRole: via?.role,
     };
   }
 
@@ -311,7 +330,7 @@ export class ShalomWebClient {
     body: Record<string, unknown>,
     extraHeaders: Record<string, string> = {},
   ): Promise<T> {
-    const proxy = s.proxy ?? this.proxy;
+    const proxy = s.proxy;
     const clean = path.startsWith('/') ? path : `/${path}`;
     this.assertOpen(clean);
     let res: Response;

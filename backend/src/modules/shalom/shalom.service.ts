@@ -13,6 +13,7 @@ import { UpstreamError } from '../../common/errors/upstream.error';
 import { CONFIG_TOKEN, type AppConfig } from '../../config/configuration';
 import { ShalomAuthError, ShalomWebClient } from './shalom-web.client';
 import { ShalomBrowserTracker } from './shalom-browser-tracker';
+import { ShalomProxyPool } from './proxy-pool';
 import { ShalomTrackingAuth } from './shalom-tracking-auth';
 import { guideKey, type GuideState, ShalomGuideCache } from './shalom-guide-cache';
 import { CAPTCHA_PROVIDER, type CaptchaProvider } from '../../common/captcha/captcha.provider';
@@ -122,6 +123,7 @@ export class ShalomService implements CourierAdapter {
     @Optional() private readonly auth?: ShalomTrackingAuth,
     @Optional() private readonly pro?: ShalomProService,
     @Optional() private readonly browser?: ShalomBrowserTracker,
+    @Optional() private readonly proxies?: ShalomProxyPool,
   ) {}
 
   /** Todas las agencias (sin captcha, con caché de 6 h). */
@@ -305,6 +307,14 @@ export class ShalomService implements CourierAdapter {
    */
   async warmupTracking(): Promise<void> {
     await this.browser?.warmup();
+  }
+
+  /**
+   * Para el cron: prueba el proxy principal (y el de respaldo si se está usando), para cambiar al
+   * respaldo antes de que un cliente choque con el principal sin saldo. `null` sin respaldo. No lanza.
+   */
+  async checkProxies(): Promise<{ primary: boolean; fallback?: boolean } | null> {
+    return (await this.proxies?.tick().catch(() => null)) ?? null;
   }
 
   /**

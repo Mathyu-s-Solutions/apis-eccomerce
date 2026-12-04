@@ -56,6 +56,14 @@ export const envSchema = z.object({
   SHALOM_CAPTCHA_PROXY_URL: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
   // Proxy HTTP/SOCKS para los requests del web client (fetch a Shalom). Ej: http://user:pass@gw.dataimpulse.com:823
   SHALOM_WEB_PROXY_URL: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
+  // Cómo pide el proveedor de SHALOM_WEB_PROXY_URL una sesión fija con IP de Perú: plantilla del
+  // usuario con {user} y {sid}. DataImpulse: '{user}__cr.pe__sid.{sid}' (por defecto).
+  // Geonode: '{user}-country-pe-lifetime-30-session-{sid}' (con el puerto sticky, 10000-10900).
+  SHALOM_WEB_PROXY_STICKY: z.preprocess((v) => (v === '' ? undefined : v), z.string().default('{user}__cr.pe__sid.{sid}')),
+  // Proxy de respaldo: se usa solo cuando el principal lo rechaza (p. ej. DataImpulse sin saldo,
+  // 407 TRAFFIC_EXHAUSTED); se vuelve al principal cuando da servicio otra vez. Ver proxy-pool.ts.
+  SHALOM_WEB_PROXY_FALLBACK_URL: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
+  SHALOM_WEB_PROXY_FALLBACK_STICKY: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
   SHALOM_CAPTCHA_HEADLESS: z
     .enum(['true', 'false'])
     .default('true')
