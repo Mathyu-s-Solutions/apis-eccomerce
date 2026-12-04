@@ -216,6 +216,11 @@ Necesita BD, `SUNAT_SECRETS_KEY` (cifra la contraseña y la sesión) y el captch
    `referralGuides` y `declaration`. Valida la ruta con las agencias de Shalom Pro, pide
    la tarifa y registra la guía. Devuelve `orderNumber` + `orderCode` (ya quedan en el
    caché de guías), `securityCode`, `oseId` y `price`.
+   `custom` ("Otra medida" en Shalom Pro) es para lo que no entra en las cajas: manda
+   `weightKg` y `lengthCm`, `widthCm`, `heightCm`.
+   `POST /v1/shalom/shipments/quote` (1 consulta) cotiza con los mismos campos de ruta y
+   bulto, sin crear la guía: es la tarifa de Shalom Pro (`/envia_ya/tariff/calculate`), la
+   única que calcula "otra medida" (POST /quote, la pública, solo da las cajas).
 3. `GET /v1/shalom/shipments/{oseId}/label` y `/ticket`: rótulo y ticket en PDF, solo
    de guías que ese cliente creó con la API (`shalom_pro_shipments`). Los `ose_id` son
    correlativos: así la API no sirve para pedir PDFs de guías ajenas. Se piden con la
@@ -339,6 +344,9 @@ function verify(rawBody, header, secret) {
   `district`, `address`, `ubigeo` (INEI), `latitude`, `longitude`,
   `schedule` (`{ monday: { open: "08:00", close: "20:00" }, … }` o `null`) y
   `receivesShipments` (en Shalom ~60 agencias solo despachan: no sirven como destino).
+  Shalom además da `receiveLimit` y `sendLimit` (de `ter_categoria_recibe`/`_envia`):
+  `{ label, maxPackage, maxWeightKg, maxVolumeM3 }`, p. ej. "HASTA PAQUETE M" (no reciben
+  L ni otra medida) o "HASTA 25 KG / 0.12 M3" (por bulto); `null` si no lo informa.
 - **Rastreo** (`POST /track`): `status` normalizado, `delivered`, `deliveredAt`,
   `transitTime` (Shalom: "24 horas"), `destination` (Olva) y `events` del más
   antiguo al más reciente (`status`, `rawStatus`, `location`, `at` en hora de Lima).

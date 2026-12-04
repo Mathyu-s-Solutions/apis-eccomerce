@@ -172,6 +172,9 @@ export const BRANDS: Record<BrandId, Brand> = {
       {
         title: 'Agencias y ubicaciones',
         description: 'Catálogo de agencias y ubigeos del INEI.',
+        notes: [
+          'Cada agencia trae receiveLimit y sendLimit: lo más grande que recibe y que despacha, según Shalom. Es { label, maxPackage, maxWeightKg, maxVolumeM3 }. Por ejemplo, "HASTA PAQUETE M" (maxPackage: "m": no recibe Paquete L ni otra medida) o "HASTA 25 KG / 0.12 M3" (por bulto). Vale null si Shalom no lo informa.',
+        ],
         endpoints: [
           { method: 'GET', path: '/agencies', summary: 'Lista agencias (q, department, province, district)', cost: 'gratis' },
           { method: 'GET', path: '/agencies/search', summary: 'Busca por cercanía (near=lat,lng, radiusKm) o servicio aéreo (air=1)', cost: 'gratis' },
@@ -192,6 +195,11 @@ export const BRANDS: Record<BrandId, Brand> = {
         title: 'Guías (Shalom Pro)',
         description:
           'Crea guías a tu nombre con tu cuenta de pro.shalom.pe: conéctala una vez (la contraseña se guarda cifrada) y registra envíos que pagas en la agencia o paga el destinatario. Con el plan Plataforma conectas hasta 20 cuentas (una por negocio) y eliges cuál en cada guía; si tienes más negocios, sumas bloques de 10 cuentas por S/20 al mes, hasta 50. Desde 51, el plan Empresarial (hasta 100).',
+        notes: [
+          'Tamaños (package): envelope, xxs, xs, s, m, l y custom. custom es "Otra medida" de Shalom Pro, para lo que no entra en las cajas (más pesado o más grande que el Paquete L): manda weightKg y las medidas en cm (lengthCm, widthCm, heightCm).',
+          'POST /shipments/quote recibe los mismos campos de ruta y bulto (origin, destination, air, package y las medidas) y devuelve el flete que calcula Shalom Pro, sin crear la guía.',
+          'Algunas agencias solo reciben hasta cierto tamaño o peso: míralo en receiveLimit de GET /agencies antes de elegir el destino.',
+        ],
         endpoints: [
           { method: 'PUT', path: '/pro/account', summary: 'Conecta tu cuenta de Shalom Pro (email y password)', cost: 'gratis' },
           { method: 'GET', path: '/pro/account', summary: 'Cuenta conectada (sin la contraseña)', cost: 'gratis' },
@@ -199,6 +207,7 @@ export const BRANDS: Record<BrandId, Brand> = {
           { method: 'PUT', path: '/pro/accounts/{account}', summary: 'Plataforma: conecta una cuenta por negocio, con tu identificador', cost: 'gratis' },
           { method: 'GET', path: '/pro/accounts', summary: 'Plataforma: cuentas conectadas', cost: 'gratis' },
           { method: 'DELETE', path: '/pro/accounts/{account}', summary: 'Plataforma: desconecta una de las cuentas', cost: 'gratis' },
+          { method: 'POST', path: '/shipments/quote', summary: 'Cotiza una guía sin crearla, también otra medida (peso y medidas)', cost: '1 consulta' },
           { method: 'POST', path: '/shipments', summary: 'Crea una guía: agencias, tamaño, destinatario, quién paga (y account, si tienes varias)', cost: '1 consulta' },
           { method: 'GET', path: '/shipments/{oseId}/label', summary: 'Rótulo en PDF para la caja (?account= opcional)', cost: 'gratis' },
           { method: 'GET', path: '/shipments/{oseId}/ticket', summary: 'Ticket del envío en PDF (?account= opcional)', cost: 'gratis' },
@@ -259,6 +268,10 @@ Retry-After: 900
           '/shipments',
           '{"origin":"220","destination":"7","package":"xs","recipient":{"document":"12345678","name":"MARIA","paternalSurname":"PEREZ","maternalSurname":"GOMEZ","phone":"987654321"}}',
         ),
+      },
+      {
+        label: 'Cotizar otra medida (22 kg, 60×40×35 cm)',
+        code: curl('/v1/shalom', 'POST', '/shipments/quote', '{"origin":"220","destination":"7","package":"custom","weightKg":22,"lengthCm":60,"widthCm":40,"heightCm":35}'),
       },
       { label: 'Buscar agencias en Arequipa', code: curl('/v1/shalom', 'GET', '/agencies?department=AREQUIPA') },
       { label: 'Cotizar Lima → Arequipa (aéreo)', code: curl('/v1/shalom', 'POST', '/quote', '{"origin":"220","destination":"7","air":true}') },

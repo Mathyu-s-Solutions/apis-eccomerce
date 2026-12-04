@@ -15,6 +15,7 @@ import {
   type ShalomPackage,
   type ShalomProAccountDto,
   type ShalomShipmentDto,
+  type ShalomShipmentQuoteDto,
   WEAK_SECURITY_CODES,
 } from '../dto/shalom-pro.dto';
 import { guideKey, ShalomGuideCache } from '../shalom-guide-cache';
@@ -107,7 +108,24 @@ export interface ShalomShipment {
   raw?: unknown;
 }
 
-const str = (v: unknown): string => (v === null || v === undefined ? '' : String(v).trim());
+/** Tarifa de Shalom Pro para un bulto (POST /shalom/shipments/quote): la misma que usa al crear la guía. */
+export interface ShalomShipmentQuote {
+  account: string;
+  service: 'ground' | 'air';
+  package: ShalomPackage;
+  /** Las medidas con que se cotizó (solo `custom`). */
+  weightKg: number | null;
+  lengthCm: number | null;
+  widthCm: number | null;
+  heightCm: number | null;
+  /** Flete de un bulto, en soles. */
+  price: number;
+  currency: 'PEN';
+  origin: { code: string; name: string };
+  destination: { code: string; name: string };
+}
+
+const str =(v: unknown): string => (v === null || v === undefined ? '' : String(v).trim());
 const num = (v: unknown): number | null => (v === null || v === undefined || v === '' || Number.isNaN(Number(v)) ? null : Number(v));
 const flag = (v: unknown): boolean => Number(v) === 1;
 /** Igual que su front: minúsculas, sin espacios ni tildes ("Caja Paquete XS" → "cajapaquetexs"). */
@@ -525,6 +543,33 @@ export class ShalomProService {
 
   // ─── Guías ─────────────────────────────────────────────────────────────────
 
+  /**
+   * Cotiza un bulto con la tarifa de Shalom Pro (la de "Envía ya"), sin crear la guía:
+   * sirve para "otra medida" (`custom`), que la tarifa pública (POST /quote) no calcula.
+   */
+  async quoteShipment(userId: string, dto: ShalomShipmentQuoteDto, limit: number = PRO_ACCOUNTS_LIMIT.base): Promise<ShalomShipmentQuote> {
+    const account = await this.choose(userId, dto.account, limit);
+    const custom = dto.package === 'custom';
+    return this.withSession(account, async (jar) => {
+      const { origin, destination } = this.route(await this.terminals(jar), dto);
+      this.product(await this.products(sessionKey(account), jar), dto.package);
+      const price = await this.tariff(jar, origin, destination, dto);
+      return {
+        account: account.ref,
+        service: dto.air ? 'air' : 'ground',
+        package: dto.package,
+        weightKg: custom ? (dto.weightKg ?? null) : null,
+        lengthCm: custom ? (dto.lengthCm ?? null) : null,
+        widthCm: custom ? (dto.widthCm ?? null) : null,
+        heightCm: custom ? (dto.heightCm ?? null) : null,
+        price,
+        currency: 'PEN',
+        origin: { code: str(origin.ter_id), name: terminalName(origin) },
+        destination: { code: str(destination.ter_id), name: terminalName(destination) },
+      };
+    });
+  }
+
   /** Registra la guía en Shalom Pro. Devuelve el número de guía, la clave y el ose_id. */
   async createShipment(userId: string, dto: ShalomShipmentDto, limit: number = PRO_ACCOUNTS_LIMIT.base): Promise<ShalomShipment> {
     const account = await this.choose(userId, dto.account, limit);
@@ -752,7 +797,7 @@ export class ShalomProService {
   }
 
   /** Valida la ruta con las reglas de Shalom Pro: origen que despacha, destino que recibe y aéreo. */
-  private route(terminals: Terminal[], dto: ShalomShipmentDto): { origin: Terminal; destination: Terminal } {
+  private route(terminals: Terminal[], dto: ShalomShipmentQuoteDto): { origin: Terminal; destination: Terminal } {
     if (!terminals.length) throw new UpstreamError(SHALOM_PRO, 'Shalom Pro no devolvió sus agencias.', { status: 502 });
     const find = (code: string) => terminals.find((t) => str(t.ter_id) === code);
     const origin = find(dto.origin);
@@ -783,7 +828,7 @@ export class ShalomProService {
   }
 
   /** Precio del tamaño elegido entre las dos agencias (lo calcula Shalom Pro, como su formulario). */
-  private async tariff(jar: CookieJar, origin: Terminal, destination: Terminal, dto: ShalomShipmentDto): Promise<number> {
+  private async tariff(jar: CookieJar, origin: Terminal, destination: Terminal, dto: ShalomShipmentQuoteDto): Promise<number> {
     const custom = dto.package === 'custom';
     const body = await this.client.call(jar, 'POST', '/envia_ya/tariff/calculate', {
       origin: origin.ter_id,

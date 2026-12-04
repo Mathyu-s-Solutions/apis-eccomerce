@@ -37,7 +37,7 @@ Scripts de prueba: [scripts/probes/shalom-probe.mjs](../scripts/probes/shalom-pr
 | Ruta (`/api/v1/web/…`) | Body | reCAPTCHA (action) | Estado |
 |---|---|---|---|
 | `agencias/version` | `{}` | no | ✅ devuelve un número de versión (sirve para invalidar caché) |
-| `agencias/listar` | `{}` | no | ✅ 558 agencias (`ter_id`, `ter_abrebiatura`, `zona`, `latitud`, `estadoAgencia`, horarios…) |
+| `agencias/listar` | `{}` | no | ✅ 558 agencias (`ter_id`, `ter_abrebiatura`, `zona`, `latitud`, `estadoAgencia`, horarios…). `ter_categoria_recibe` / `ter_categoria_envia` (3-dic-2026, 572 agencias): "HASTA PAQUETE M", "HASTA 25 KG / 0.12 M3", "HASTA 75 KG / 0.5 M3", "HASTA 200 KG / 3 M3", "HASTA 1500 KG" o vacío → `receiveLimit` / `sendLimit` |
 | `agencias/provincias` | `{ depid }` | no | sin probar |
 | `agencias/distritos` | `{ depid, provid }` | no | sin probar |
 | `tarifa/mostrar` | `{ origin, destiny, recaptcha_token }` (`destiny` con prefijo `"0"` = aéreo) | `tarifa_mostrar` | ✅ 403 "Token de seguridad requerido." sin token |

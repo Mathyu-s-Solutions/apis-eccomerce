@@ -42,7 +42,28 @@ export interface Agency {
   airService?: boolean;
   /** Se puede despachar desde aquí (solo Shalom lo informa: algunas solo reciben). */
   sendsShipments?: boolean;
+  /** Lo más grande que la agencia recibe (solo Shalom lo informa); `null` si no lo dice. */
+  receiveLimit?: AgencyLimit | null;
+  /** Lo más grande que se despacha desde la agencia (solo Shalom lo informa); `null` si no lo dice. */
+  sendLimit?: AgencyLimit | null;
   raw?: unknown;
+}
+
+/** Tamaño de caja de Shalom, de menor a mayor. */
+export const BOX_SIZES = ['envelope', 'xxs', 'xs', 's', 'm', 'l'] as const;
+export type BoxSize = (typeof BOX_SIZES)[number];
+
+/**
+ * Hasta dónde llega una agencia, como lo publica Shalom: por tamaño de caja ("HASTA PAQUETE M")
+ * o por peso y volumen de cada bulto ("HASTA 75 KG / 0.5 M3"). Lo que no aplica va en `null`.
+ */
+export interface AgencyLimit {
+  /** El texto de Shalom, tal cual. */
+  label: string;
+  /** La caja más grande (`m` o `l`); con límite por caja no se puede "otra medida". */
+  maxPackage: BoxSize | null;
+  maxWeightKg: number | null;
+  maxVolumeM3: number | null;
 }
 
 /**

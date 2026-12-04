@@ -18,6 +18,8 @@ import {
   type ShalomProAccountDto,
   ShalomShipmentSchema,
   type ShalomShipmentDto,
+  ShalomShipmentQuoteSchema,
+  type ShalomShipmentQuoteDto,
 } from '../dto/shalom-pro.dto';
 import { PRO_ACCOUNTS_BLOCK, PRO_ACCOUNTS_LIMIT, PRO_SWITCH_DAYS, proAccountsLimit, proAccountsPerWindow, ShalomProService } from './shalom-pro.service';
 
@@ -162,7 +164,8 @@ export class ShalomProController {
     description:
       'Registra el envío como el formulario "Envía ya" de pro.shalom.pe: el remitente es el titular de tu cuenta y el pago es en la agencia ' +
       '(`payer: "sender"`, al dejar el paquete) o al recoger (`payer: "recipient"`). `origin` y `destination` son el `code` de GET /agencies; ' +
-      `\`package\`: ${SHALOM_PACKAGES.join(', ')} (\`custom\` = otra medida, con \`weightKg\` o las tres medidas en cm). ` +
+      `\`package\`: ${SHALOM_PACKAGES.join(', ')} (\`custom\` = otra medida, para lo que pesa más de 10 kg o no entra en el Paquete L: \`weightKg\` y las medidas en cm \`lengthCm\`, \`widthCm\`, \`heightCm\`; cotízalo antes con POST /shipments/quote). ` +
+      'Algunas agencias solo reciben hasta cierto tamaño o peso: míralo en `receiveLimit` de GET /agencies. ' +
       'Si Shalom ya tiene al destinatario por su documento, usa los datos que tiene registrados. `securityCode` (4 dígitos) es la clave para recoger: si no la mandas se genera una. ' +
       `\`declaration\` (${Object.keys(SHALOM_DECLARATIONS).join(', ')}) va con \`referralGuides\` y solo para persona natural. ` +
       'Con varias cuentas conectadas (planes Plataforma y Empresarial), `account` dice con cuál se crea. ' +
@@ -176,6 +179,29 @@ export class ShalomProController {
     @Query(new ZodValidationPipe(RawQuerySchema)) query: RawQueryDto,
   ) {
     return withRaw(await this.pro.createShipment(ownerOf(key), dto, await this.accountsLimit(key)), query.raw);
+  }
+
+  @Post('shipments/quote')
+  @HttpCode(HttpStatus.OK)
+  @Cost(1)
+  @Throttle({ key: { limit: 60, ttl: 60_000 } })
+  @ApiOperation({
+    summary: 'Cotiza una guía con tu cuenta de Shalom Pro, sin crearla (también "otra medida")',
+    description:
+      'Calcula el flete como el formulario "Envía ya" de pro.shalom.pe, con los mismos campos de POST /shipments para la ruta y el bulto: ' +
+      '`origin`, `destination`, `air`, `package` y, con `package: "custom"` (otra medida), `weightKg` y las medidas en cm (`lengthCm`, `widthCm`, `heightCm`). ' +
+      'Con varias cuentas conectadas, `account` dice con cuál. Devuelve `price`: el flete de un bulto, en soles. ' +
+      'Para los tamaños de caja también sirve POST /quote, que no necesita cuenta de Shalom Pro.',
+  })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['origin', 'destination', 'package'],
+      example: { origin: '220', destination: '7', package: 'custom', weightKg: 22, lengthCm: 60, widthCm: 40, heightCm: 35 },
+    },
+  })
+  async quote(@CurrentKey() key: ApiKeyRecord, @Body(new ZodValidationPipe(ShalomShipmentQuoteSchema)) dto: ShalomShipmentQuoteDto) {
+    return this.pro.quoteShipment(ownerOf(key), dto, await this.accountsLimit(key));
   }
 
   @Get('shipments/:oseId/label')

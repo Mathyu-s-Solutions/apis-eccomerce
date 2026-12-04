@@ -1,7 +1,10 @@
-import type {
-  Agency,
-  DaySchedule,
-  WeekSchedule,
+import {
+  type Agency,
+  type AgencyLimit,
+  BOX_SIZES,
+  type BoxSize,
+  type DaySchedule,
+  type WeekSchedule,
 } from '../../common/courier/courier-adapter.interface';
 import {
   mapStatusByKeywords,
@@ -33,6 +36,27 @@ function shalomSchedule(a: Record<string, any>): WeekSchedule | null {
   };
 }
 
+/**
+ * `ter_categoria_recibe` / `ter_categoria_envia`: "HASTA PAQUETE M", "DESDE SOBRE HASTA
+ * PAQUETE L", "HASTA 25 KG / 0.12 M3", "HASTA 1500 KG"… Vacío = Shalom no lo informa.
+ */
+export function shalomLimit(v: unknown): AgencyLimit | null {
+  const label = text(v);
+  if (!label) return null;
+  const up = label.toUpperCase();
+  const amount = (re: RegExp) => {
+    const m = re.exec(up)?.[1];
+    return m ? Number(m.replace(',', '.')) || null : null;
+  };
+  const box = /HASTA\s+(?:CAJA\s+)?PAQUETE\s+(XXS|XS|S|M|L)\b/.exec(up)?.[1]?.toLowerCase() as BoxSize | undefined;
+  return {
+    label,
+    maxPackage: box && BOX_SIZES.includes(box) ? box : null,
+    maxWeightKg: amount(/(\d+(?:[.,]\d+)?)\s*KG\b/),
+    maxVolumeM3: amount(/(\d+(?:[.,]\d+)?)\s*M3\b/),
+  };
+}
+
 export function mapShalomAgency(a: Record<string, any>): Agency {
   // `nombre` = "DEPARTAMENTO / PROVINCIA / DISTRITO / LUGAR"; el distrito es `zona`.
   const parts = String(a.nombre ?? '').split('/').map((s) => s.trim());
@@ -51,6 +75,8 @@ export function mapShalomAgency(a: Record<string, any>): Agency {
     receivesShipments: Number(a.destino) === 1,
     airService: Number(a.ter_aereo) === 1,
     sendsShipments: Number(a.origen) === 1,
+    receiveLimit: shalomLimit(a.ter_categoria_recibe),
+    sendLimit: shalomLimit(a.ter_categoria_envia),
     raw: a,
   };
 }

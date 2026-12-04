@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { withRaw, RawQuerySchema } from '../src/common/courier/raw-query';
 import { mapStore } from '../src/modules/olva/olva.mapper';
 import type { OlvaStore } from '../src/modules/olva/olva.upstream';
-import { mapShalomAgency } from '../src/modules/shalom/shalom.mapper';
+import { mapShalomAgency, shalomLimit } from '../src/modules/shalom/shalom.mapper';
 
 /** Forma real de agencias/listar (campos que usamos). */
 const shalomRaw = {
@@ -42,6 +42,21 @@ describe('mapShalomAgency', () => {
     expect(a.schedule?.friday).toEqual({ open: '08:00', close: '20:00' });
     expect(a.schedule?.saturday).toEqual({ open: '08:00', close: '20:00' });
     expect(a.schedule?.sunday).toEqual({ open: null, close: null });
+  });
+
+  it('lee hasta dónde recibe y despacha cada agencia (los textos que publica Shalom)', () => {
+    expect(shalomLimit('HASTA PAQUETE M')).toEqual({ label: 'HASTA PAQUETE M', maxPackage: 'm', maxWeightKg: null, maxVolumeM3: null });
+    expect(shalomLimit('DESDE SOBRE HASTA PAQUETE L')).toMatchObject({ maxPackage: 'l', maxWeightKg: null });
+    expect(shalomLimit('HASTA 25 KG / 0.12 M3')).toMatchObject({ maxPackage: null, maxWeightKg: 25, maxVolumeM3: 0.12 });
+    expect(shalomLimit('HASTA 75 KG / 1 M3')).toMatchObject({ maxWeightKg: 75, maxVolumeM3: 1 });
+    expect(shalomLimit('HASTA 1500 KG')).toMatchObject({ maxWeightKg: 1500, maxVolumeM3: null });
+    expect(shalomLimit('')).toBeNull();
+    expect(shalomLimit(null)).toBeNull();
+
+    const a = mapShalomAgency({ ...shalomRaw, ter_categoria_recibe: 'HASTA PAQUETE M', ter_categoria_envia: 'HASTA 200 KG / 3 M3' });
+    expect(a.receiveLimit).toMatchObject({ maxPackage: 'm' });
+    expect(a.sendLimit).toMatchObject({ maxWeightKg: 200, maxVolumeM3: 3 });
+    expect(mapShalomAgency(shalomRaw).receiveLimit).toBeNull();
   });
 
   it('las que no reciben envíos quedan marcadas; sin horario = null', () => {

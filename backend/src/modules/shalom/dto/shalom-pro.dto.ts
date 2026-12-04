@@ -43,20 +43,41 @@ const phone = z.string().trim().regex(/^9\d{8}$/, 'debe ser un celular de 9 díg
 const agencyCode = (field: string) => z.string().trim().regex(/^\d{1,6}$/, `${field}: el code de la agencia (GET /v1/shalom/agencies)`);
 const measure = (max: number) => z.number().positive().max(max).optional();
 
+/** La ruta y el bulto: lo que Shalom Pro necesita para calcular la tarifa. */
+const PARCEL = {
+  /** Con qué cuenta de Shalom Pro (su identificador); hace falta si hay varias conectadas. */
+  account: z.string().trim().regex(PRO_ACCOUNT_REF, PRO_ACCOUNT_REF_HINT).optional(),
+  origin: agencyCode('origin'),
+  destination: agencyCode('destination'),
+  air: z.boolean().optional(),
+  package: z.enum(SHALOM_PACKAGES, { error: `package debe ser uno de: ${SHALOM_PACKAGES.join(', ')}` }),
+  /** Solo con `package: "custom"`: el peso o las tres medidas. */
+  weightKg: measure(1000),
+  lengthCm: measure(500),
+  widthCm: measure(500),
+  heightCm: measure(500),
+};
+
+type Issue = (path: string[], message: string) => void;
+
+function checkParcel(v: { origin: string; destination: string; package: ShalomPackage; weightKg?: number; lengthCm?: number; widthCm?: number; heightCm?: number }, issue: Issue): void {
+  if (v.origin === v.destination) issue(['destination'], 'El destino debe ser otra agencia.');
+  if (v.package === 'custom') {
+    const volume = v.lengthCm && v.widthCm && v.heightCm;
+    if (!v.weightKg && !volume) issue(['weightKg'], 'Con package "custom" manda weightKg o las tres medidas (lengthCm, widthCm, heightCm).');
+  }
+}
+
+/** POST /shalom/shipments/quote: la tarifa de Shalom Pro para un bulto, sin crear la guía. */
+export const ShalomShipmentQuoteSchema = z
+  .object(PARCEL)
+  .superRefine((v, ctx) => checkParcel(v, (path, message) => ctx.addIssue({ code: 'custom', path, message })));
+export type ShalomShipmentQuoteDto = z.infer<typeof ShalomShipmentQuoteSchema>;
+
 export const ShalomShipmentSchema = z
   .object({
-    /** Con qué cuenta de Shalom Pro se crea (su identificador); hace falta si hay varias conectadas. */
-    account: z.string().trim().regex(PRO_ACCOUNT_REF, PRO_ACCOUNT_REF_HINT).optional(),
-    origin: agencyCode('origin'),
-    destination: agencyCode('destination'),
-    air: z.boolean().optional(),
-    package: z.enum(SHALOM_PACKAGES, { error: `package debe ser uno de: ${SHALOM_PACKAGES.join(', ')}` }),
+    ...PARCEL,
     quantity: z.number().int().min(1).max(99).default(1),
-    /** Solo con `package: "custom"`: el peso o las tres medidas. */
-    weightKg: measure(1000),
-    lengthCm: measure(500),
-    widthCm: measure(500),
-    heightCm: measure(500),
     /** Quién paga el flete: el remitente (al dejarlo en la agencia) o el destinatario (al recogerlo). */
     payer: z.enum(['sender', 'recipient']).default('sender'),
     recipient: z.object({
@@ -80,12 +101,8 @@ export const ShalomShipmentSchema = z
     declaration: z.enum(Object.keys(SHALOM_DECLARATIONS) as [keyof typeof SHALOM_DECLARATIONS, ...Array<keyof typeof SHALOM_DECLARATIONS>]).optional(),
   })
   .superRefine((v, ctx) => {
-    const issue = (path: string[], message: string) => ctx.addIssue({ code: 'custom', path, message });
-    if (v.origin === v.destination) issue(['destination'], 'El destino debe ser otra agencia.');
-    if (v.package === 'custom') {
-      const volume = v.lengthCm && v.widthCm && v.heightCm;
-      if (!v.weightKg && !volume) issue(['weightKg'], 'Con package "custom" manda weightKg o las tres medidas (lengthCm, widthCm, heightCm).');
-    }
+    const issue: Issue = (path, message) => ctx.addIssue({ code: 'custom', path, message });
+    checkParcel(v, issue);
     const type = documentType(v.recipient.document);
     if (!type) issue(['recipient', 'document'], 'recipient.document no es un DNI, CE, RUC (10/20) ni pasaporte válido.');
     if (type && type !== 'RUC') {
