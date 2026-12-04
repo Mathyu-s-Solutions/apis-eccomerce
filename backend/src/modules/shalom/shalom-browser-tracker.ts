@@ -22,6 +22,20 @@ const SESSION_TTL_MS = 25 * 60_000;
 const NAV_TIMEOUT_MS = 45_000;
 /** Cuánto se espera la respuesta de buscar tras enviar el formulario. */
 const BUSCAR_WAIT_MS = 30_000;
+/**
+ * Lo que el rastreo no necesita: no se baja, para ahorrar ancho de banda del proxy (DataImpulse
+ * cobra por GB). Va por CDP (Network.setBlockedURLs) y NO con context.route: route desactiva la
+ * caché HTTP de Chromium y cada búsqueda volvía a bajar ~2.1 MB de JS (con caché: ~55 KB). El
+ * reCAPTCHA no entra en ningún patrón. Medido el 3-dic-2026: login 4.9 → 1.8 MB.
+ */
+const BLOCKED_URLS = [
+  // Imágenes, fuentes y media.
+  '*.png*', '*.jpg*', '*.jpeg*', '*.gif*', '*.webp*', '*.svg*', '*.ico*', '*.woff*', '*.ttf*', '*.otf*', '*.mp4*', '*.webm*',
+  // Analítica y chat.
+  '*googletagmanager.com*', '*google-analytics.com*', '*doubleclick.net*', '*metricool.com*', '*botmaker.com*',
+  // La lista de agencias (2.7 MB) que la web pide al cargar; el login y el rastreo no la usan.
+  '*/api/v1/web/agencias/listar*',
+];
 
 /**
  * Rastrea guías de Shalom con un navegador real sigiloso (patchright) que sale por la IP
@@ -169,17 +183,8 @@ export class ShalomBrowserTracker implements OnModuleDestroy {
     const { email, password } = this.config.shalom.tracking;
     this.browser = await chromium.launch({ headless: true, proxy: this.stickyProxy() });
     this.context = await this.browser.newContext({ locale: 'es-PE', timezoneId: 'America/Lima', userAgent: UA });
-    // Ahorra ancho de banda del proxy (DataImpulse cobra por GB): no baja imágenes, fuentes, media ni
-    // analítica — nada de eso hace falta para rastrear. El reCAPTCHA (sus scripts) nunca se bloquea.
-    await this.context.route('**/*', (route) => {
-      const req = route.request();
-      if (/\/recaptcha\/|gstatic\.com\/recaptcha/.test(req.url())) return route.continue();
-      const type = req.resourceType();
-      if (type === 'image' || type === 'media' || type === 'font') return route.abort();
-      if (/googletagmanager\.com|google-analytics\.com|doubleclick\.net|\/analytics/.test(req.url())) return route.abort();
-      return route.continue();
-    });
     const page = await this.context.newPage();
+    await this.blockUnneeded(page);
     let loginStatus: number | undefined;
     const onRes = (r: { url(): string; status(): number }) => {
       if (/pro\/login/.test(r.url())) loginStatus = r.status();
@@ -210,6 +215,17 @@ export class ShalomBrowserTracker implements OnModuleDestroy {
       throw err;
     } finally {
       page.off('response', onRes as never);
+    }
+  }
+
+  /** Bloquea BLOCKED_URLS en la página. Si CDP falla, se rastrea igual (solo gasta más). */
+  private async blockUnneeded(page: Page): Promise<void> {
+    try {
+      const cdp = await this.context!.newCDPSession(page);
+      await cdp.send('Network.enable');
+      await cdp.send('Network.setBlockedURLs', { urls: BLOCKED_URLS });
+    } catch (err) {
+      this.logger.warn(`No se pudo bloquear recursos del navegador (gastará más proxy): ${String(err)}`);
     }
   }
 
