@@ -164,7 +164,7 @@ export class ShalomProController {
     description:
       'Registra el envío como el formulario "Envía ya" de pro.shalom.pe: el remitente es el titular de tu cuenta y el pago es en la agencia ' +
       '(`payer: "sender"`, al dejar el paquete) o al recoger (`payer: "recipient"`). `origin` y `destination` son el `code` de GET /agencies; ' +
-      `\`package\`: ${SHALOM_PACKAGES.join(', ')} (\`custom\` = otra medida, para lo que pesa más de 10 kg o no entra en el Paquete L: \`weightKg\` y las medidas en cm \`lengthCm\`, \`widthCm\`, \`heightCm\`; cotízalo antes con POST /shipments/quote). ` +
+      `\`package\`: ${SHALOM_PACKAGES.join(', ')} (\`custom\` = otra medida, para lo que pesa más de 10 kg o no entra en el Paquete L: \`weightKg\` (hasta 500) y las medidas en cm, hasta 150 por lado: \`lengthCm\`, \`widthCm\`, \`heightCm\`; cotízalo antes con POST /shipments/quote). ` +
       'Algunas agencias solo reciben hasta cierto tamaño o peso: míralo en `receiveLimit` de GET /agencies. ' +
       'Si Shalom ya tiene al destinatario por su documento, usa los datos que tiene registrados. `securityCode` (4 dígitos) es la clave para recoger: si no la mandas se genera una. ' +
       `\`declaration\` (${Object.keys(SHALOM_DECLARATIONS).join(', ')}) va con \`referralGuides\` y solo para persona natural. ` +
@@ -189,7 +189,7 @@ export class ShalomProController {
     summary: 'Cotiza una guía con tu cuenta de Shalom Pro, sin crearla (también "otra medida")',
     description:
       'Calcula el flete como el formulario "Envía ya" de pro.shalom.pe, con los mismos campos de POST /shipments para la ruta y el bulto: ' +
-      '`origin`, `destination`, `air`, `package` y, con `package: "custom"` (otra medida), `weightKg` y las medidas en cm (`lengthCm`, `widthCm`, `heightCm`). ' +
+      '`origin`, `destination`, `air`, `package` y, con `package: "custom"` (otra medida), `weightKg` (hasta 500 kg) y las medidas en cm, hasta 150 por lado (`lengthCm`, `widthCm`, `heightCm`). ' +
       'Con varias cuentas conectadas, `account` dice con cuál. Devuelve `price`: el flete de un bulto, en soles. ' +
       'Para los tamaños de caja también sirve POST /quote, que no necesita cuenta de Shalom Pro.',
   })

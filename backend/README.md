@@ -217,7 +217,9 @@ Necesita BD, `SUNAT_SECRETS_KEY` (cifra la contraseña y la sesión) y el captch
    la tarifa y registra la guía. Devuelve `orderNumber` + `orderCode` (ya quedan en el
    caché de guías), `securityCode`, `oseId` y `price`.
    `custom` ("Otra medida" en Shalom Pro) es para lo que no entra en las cajas: manda
-   `weightKg` y `lengthCm`, `widthCm`, `heightCm`.
+   `weightKg` y `lengthCm`, `widthCm`, `heightCm`. Shalom Pro las recibe en metros (2
+   decimales) y la API en cm: se convierten (`cmToMeters`). Topes de su formulario: cada
+   lado hasta 1.5 m y el peso hasta 500 kg.
    `POST /v1/shalom/shipments/quote` (1 consulta) cotiza con los mismos campos de ruta y
    bulto, sin crear la guía: es la tarifa de Shalom Pro (`/envia_ya/tariff/calculate`), la
    única que calcula "otra medida" (POST /quote, la pública, solo da las cajas).

@@ -41,7 +41,19 @@ export function documentType(document: string): 'DNI' | 'CE' | 'RUC' | 'PS' | nu
 
 const phone = z.string().trim().regex(/^9\d{8}$/, 'debe ser un celular de 9 dígitos');
 const agencyCode = (field: string) => z.string().trim().regex(/^\d{1,6}$/, `${field}: el code de la agencia (GET /v1/shalom/agencies)`);
-const measure = (max: number) => z.number().positive().max(max).optional();
+/** Topes del formulario de Shalom Pro ("Otra medida"): cada lado hasta 1.5 m y el peso hasta 500 kg. */
+export const SHALOM_MAX_SIDE_CM = 150;
+export const SHALOM_MAX_WEIGHT_KG = 500;
+const measure = (field: string, max: number, unit: string) =>
+  z
+    .number({ error: `${field}: un número en ${unit}` })
+    .positive(`${field}: mayor que 0`)
+    .max(max, `${field}: hasta ${max} ${unit} (el máximo de Shalom Pro)`)
+    .optional();
+const side = (field: string) => measure(field, SHALOM_MAX_SIDE_CM, 'cm');
+
+/** Shalom Pro recibe las medidas en metros (2 decimales); la API, en centímetros. */
+export const cmToMeters = (cm: number | undefined): number | '' => (cm === undefined ? '' : Math.max(1, Math.round(cm)) / 100);
 
 /** La ruta y el bulto: lo que Shalom Pro necesita para calcular la tarifa. */
 const PARCEL = {
@@ -52,10 +64,10 @@ const PARCEL = {
   air: z.boolean().optional(),
   package: z.enum(SHALOM_PACKAGES, { error: `package debe ser uno de: ${SHALOM_PACKAGES.join(', ')}` }),
   /** Solo con `package: "custom"`: el peso o las tres medidas. */
-  weightKg: measure(1000),
-  lengthCm: measure(500),
-  widthCm: measure(500),
-  heightCm: measure(500),
+  weightKg: measure('weightKg', SHALOM_MAX_WEIGHT_KG, 'kg'),
+  lengthCm: side('lengthCm'),
+  widthCm: side('widthCm'),
+  heightCm: side('heightCm'),
 };
 
 type Issue = (path: string[], message: string) => void;

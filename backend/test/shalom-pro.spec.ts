@@ -5,7 +5,7 @@ import { UpstreamError } from '../src/common/errors/upstream.error';
 import type { ApiKeyRecord } from '../src/auth/api-key.store';
 import type { AppConfig } from '../src/config/configuration';
 import type { PrismaService } from '../src/prisma/prisma.service';
-import { ShalomShipmentQuoteSchema, ShalomShipmentSchema, type ShalomShipmentDto } from '../src/modules/shalom/dto/shalom-pro.dto';
+import { cmToMeters, ShalomShipmentQuoteSchema, ShalomShipmentSchema, type ShalomShipmentDto } from '../src/modules/shalom/dto/shalom-pro.dto';
 import { guideKey, ShalomGuideCache } from '../src/modules/shalom/shalom-guide-cache';
 import { CookieJar, type ShalomProClient, ShalomProSessionExpired } from '../src/modules/shalom/pro/shalom-pro.client';
 import {
@@ -59,6 +59,20 @@ describe('ShalomShipmentSchema', () => {
     expect(errors({ package: 'custom' })).toContain('weightKg');
     expect(errors({ package: 'custom', weightKg: 3 })).toEqual([]);
     expect(errors({ package: 'custom', lengthCm: 30, widthCm: 20, heightCm: 10 })).toEqual([]);
+  });
+
+  it('otra medida: cada lado hasta 150 cm y el peso hasta 500 kg, como Shalom Pro', () => {
+    expect(errors({ package: 'custom', weightKg: 21, lengthCm: 150, widthCm: 150, heightCm: 150 })).toEqual([]);
+    expect(errors({ package: 'custom', weightKg: 21, lengthCm: 60, widthCm: 151, heightCm: 35 })).toEqual(['widthCm']);
+    expect(errors({ package: 'custom', weightKg: 501 })).toEqual(['weightKg']);
+  });
+
+  it('pasa las medidas de cm a metros, que es lo que espera Shalom Pro', () => {
+    expect(cmToMeters(40)).toBe(0.4);
+    expect(cmToMeters(35.4)).toBe(0.35);
+    expect(cmToMeters(150)).toBe(1.5);
+    expect(cmToMeters(0.3)).toBe(0.01);
+    expect(cmToMeters(undefined)).toBe('');
   });
 
   it('la cotización valida la ruta y el bulto igual, sin destinatario', () => {
@@ -159,7 +173,7 @@ describe('buildServiceOrder', () => {
 
   it('marca el destino aéreo con 0 y manda las medidas de otra medida', () => {
     const body = buildServiceOrder({ ...base, dto: shipment({ air: true, payer: 'recipient', package: 'custom', weightKg: 3, lengthCm: 30, widthCm: 20, heightCm: 10 }) });
-    expect(body).toMatchObject({ destino: '07', aereo: 1, tipo_pago: 'DESTINATARIO', peso: 3, largo: 30, ancho: 20, alto: 10 });
+    expect(body).toMatchObject({ destino: '07', aereo: 1, tipo_pago: 'DESTINATARIO', peso: 3, largo: 0.3, ancho: 0.2, alto: 0.1 });
   });
 });
 
@@ -303,7 +317,7 @@ describe('ShalomProService', () => {
       origin: { code: '220', name: 'MALVINAS' },
       destination: { code: '7', name: 'AV PARRA 379' },
     });
-    expect(pro.calls.find((c) => c.path === '/envia_ya/tariff/calculate')?.body).toEqual({ origin: 220, destiny: 7, width: 40, height: 35, length: 60, weight: 22 });
+    expect(pro.calls.find((c) => c.path === '/envia_ya/tariff/calculate')?.body).toEqual({ origin: 220, destiny: 7, width: 0.4, height: 0.35, length: 0.6, weight: 22 });
     expect(pro.paths()).not.toContain('/envia_ya/service_order/save');
   });
 

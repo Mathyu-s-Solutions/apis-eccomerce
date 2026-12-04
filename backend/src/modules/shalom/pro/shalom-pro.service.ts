@@ -16,6 +16,7 @@ import {
   type ShalomProAccountDto,
   type ShalomShipmentDto,
   type ShalomShipmentQuoteDto,
+  cmToMeters,
   WEAK_SECURITY_CODES,
 } from '../dto/shalom-pro.dto';
 import { guideKey, ShalomGuideCache } from '../shalom-guide-cache';
@@ -229,9 +230,9 @@ export function buildServiceOrder(i: {
     tipo_producto_json: { value: i.price, name: i.product.title, detalle: i.product.content ?? '' },
     cantidad: dto.quantity,
     peso: custom ? (dto.weightKg ?? '') : '',
-    alto: custom ? (dto.heightCm ?? '') : '',
-    largo: custom ? (dto.lengthCm ?? '') : '',
-    ancho: custom ? (dto.widthCm ?? '') : '',
+    alto: custom ? cmToMeters(dto.heightCm) : '',
+    largo: custom ? cmToMeters(dto.lengthCm) : '',
+    ancho: custom ? cmToMeters(dto.widthCm) : '',
     costo: i.price,
     destinatario_uuid: i.recipientUuid,
     remitente_telefono: i.sender.phone,
@@ -833,9 +834,9 @@ export class ShalomProService {
     const body = await this.client.call(jar, 'POST', '/envia_ya/tariff/calculate', {
       origin: origin.ter_id,
       destiny: dto.air ? `0${destination.ter_id}` : destination.ter_id,
-      width: custom ? (dto.widthCm ?? '') : '',
-      height: custom ? (dto.heightCm ?? '') : '',
-      length: custom ? (dto.lengthCm ?? '') : '',
+      width: custom ? cmToMeters(dto.widthCm) : '',
+      height: custom ? cmToMeters(dto.heightCm) : '',
+      length: custom ? cmToMeters(dto.lengthCm) : '',
       weight: custom ? (dto.weightKg ?? '') : '',
     });
     const data = pick(body, (l) => l.tariff !== undefined || l.price !== undefined);

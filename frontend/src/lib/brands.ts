@@ -202,7 +202,7 @@ export const BRANDS: Record<BrandId, Brand> = {
         description:
           'Crea guías a tu nombre con tu cuenta de pro.shalom.pe: conéctala una vez (la contraseña se guarda cifrada) y registra envíos que pagas en la agencia o paga el destinatario. Con el plan Plataforma conectas hasta 20 cuentas (una por negocio) y eliges cuál en cada guía; si tienes más negocios, sumas bloques de 10 cuentas por S/20 al mes, hasta 50. Desde 51, el plan Empresarial (hasta 100).',
         notes: [
-          'Tamaños (package): envelope, xxs, xs, s, m, l y custom. custom es "Otra medida" de Shalom Pro, para lo que no entra en las cajas (más pesado o más grande que el Paquete L): manda weightKg y las medidas en cm (lengthCm, widthCm, heightCm).',
+          'Tamaños (package): envelope, xxs, xs, s, m, l y custom. custom es "Otra medida" de Shalom Pro, para lo que no entra en las cajas (más pesado o más grande que el Paquete L): manda weightKg y las medidas en cm (lengthCm, widthCm, heightCm). Como en Shalom Pro, cada lado va hasta 150 cm (1.5 m) y el peso hasta 500 kg.',
           'POST /shipments/quote recibe los mismos campos de ruta y bulto (origin, destination, air, package y las medidas) y devuelve el flete que calcula Shalom Pro, sin crear la guía.',
           'Algunas agencias solo reciben hasta cierto tamaño o peso: míralo en receiveLimit de GET /agencies antes de elegir el destino.',
         ],
