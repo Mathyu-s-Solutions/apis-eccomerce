@@ -125,9 +125,9 @@ export class ShalomWebClient {
    * sticky-proxy.ts). Así openSession + login + buscar/estados de un mismo isolated() salen por la
    * misma IP peruana. `undefined` sin proxy: directo.
    */
-  private makeStickyProxy(): { agent: ProxyAgent; role: ProxyRole } | undefined {
+  private async makeStickyProxy(): Promise<{ agent: ProxyAgent; role: ProxyRole } | undefined> {
     try {
-      const s = this.proxies.sticky();
+      const s = await this.proxies.pick();
       return s && { agent: new ProxyAgent(s.url), role: s.role };
     } catch (err) {
       this.logger.warn(`Proxy mal configurado, se sale directo: ${String(err)}`);
@@ -140,11 +140,11 @@ export class ShalomWebClient {
    * servicio (p. ej. DataImpulse sin saldo), reintenta una vez por el de respaldo.
    */
   private async openSessionViaProxy(): Promise<Session> {
-    const first = this.makeStickyProxy();
+    const first = await this.makeStickyProxy();
     try {
       return await this.openSession(first);
     } catch (err) {
-      if (first && (await this.proxies.failedWith(first.role))) return this.openSession(this.makeStickyProxy());
+      if (first && (await this.proxies.failedWith(first.role))) return this.openSession(await this.makeStickyProxy());
       throw err;
     }
   }

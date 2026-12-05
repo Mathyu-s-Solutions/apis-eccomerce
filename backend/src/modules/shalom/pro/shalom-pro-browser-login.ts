@@ -41,14 +41,14 @@ export class ShalomProBrowserLogin {
    * repite una vez por el de respaldo; un rechazo de Shalom (400: clave mala) no se repite.
    */
   async login(email: string, password: string): Promise<Record<string, string>> {
-    const proxy = this.proxies.sticky()!;
+    const proxy = (await this.proxies.pick())!;
     try {
       return await this.loginVia(proxy, email, password);
     } catch (err) {
       const rejected = err instanceof UpstreamError && err.getStatus() === 400;
       if (!rejected && (await this.proxies.failedWith(proxy.role))) {
         this.logger.warn('Proxy principal sin servicio en el login de Shalom Pro: se repite por el de respaldo.');
-        return this.loginVia(this.proxies.sticky()!, email, password);
+        return this.loginVia((await this.proxies.pick())!, email, password);
       }
       throw err;
     }

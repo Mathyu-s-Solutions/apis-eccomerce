@@ -93,6 +93,9 @@ export class ShalomBrowserTracker implements OnModuleDestroy {
    * sin saldo), cierra el navegador y la repite una vez por el de respaldo (nuevo login).
    */
   private async doLookup(by: BrowserLookupBy, retried = false): Promise<ShalomLookup | null> {
+    // El navegador abierto salió por el principal y el pool ya no lo usa (sin saldo): se cierra antes
+    // de buscar, para que session() lo abra por el de respaldo (por el principal se colgaría ~45 s).
+    if (this.browser && this.role === 'primary' && this.proxies.current()?.role !== 'primary') await this.close();
     try {
       return await this.lookupOnce(by);
     } catch (err) {
@@ -202,7 +205,7 @@ export class ShalomBrowserTracker implements OnModuleDestroy {
   private async loginOnce(): Promise<Page> {
     const { email, password } = this.config.shalom.tracking;
     // Sesión fija con IP de Perú para todo el navegador, del proxy actual (ver proxy-pool.ts).
-    const proxy = this.proxies.sticky()!;
+    const proxy = (await this.proxies.pick())!;
     this.role = proxy.role;
     this.browser = await chromium.launch({ headless: true, proxy: { server: proxy.server, username: proxy.username, password: proxy.password } });
     this.context = await this.browser.newContext({ locale: 'es-PE', timezoneId: 'America/Lima', userAgent: UA });
