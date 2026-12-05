@@ -93,7 +93,27 @@ export interface Brand {
   seo?: { title: string; description: string; alternateNames: string[] };
 }
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'https://api.mathyu.dev';
+export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'https://api.mathyu.dev';
+
+/**
+ * El servidor MCP de cada API (backend/src/modules/mcp): lo mismo que la API, como
+ * herramientas para ChatGPT, Claude, Codex y otros agentes. La guía de cada cliente está en /mcp.
+ */
+function mcpDocs(product: string): DocSection {
+  return {
+    title: 'MCP: ChatGPT, Claude y Codex',
+    description: `Servidor MCP (Model Context Protocol) remoto: conecta ${product} con ChatGPT, Claude, Codex, Cursor o VS Code y pídele a la IA lo mismo que harías con la API. Paso a paso para cada cliente en /mcp.`,
+    notes: [
+      'La API key va en la cabecera x-api-key (o Authorization: Bearer) o, en los clientes que solo piden una URL (ChatGPT y los conectores de Claude), en la misma URL: ?key=TU_API_KEY.',
+      'Cada herramienta llama a uno de los endpoints de esta documentación con tu key: gasta la misma cuota y tiene los mismos límites. Conectarse y listar las herramientas no necesita key.',
+      'Streamable HTTP sin sesiones: solo POST con JSON-RPC; GET responde 405.',
+    ],
+    endpoints: [
+      { method: 'POST', path: '/mcp', summary: `Servidor MCP de ${product} (Streamable HTTP)`, cost: 'lo de cada herramienta' },
+      { method: 'POST', path: '/v1/mcp', absolute: true, summary: 'Servidor MCP de todas las APIs (con una key de todas)', cost: 'lo de cada herramienta' },
+    ],
+  };
+}
 
 /** Igual en Shalom y Olva: el webhook es de la cuenta y las guías se vigilan por API. */
 const WEBHOOKS_DOCS: DocSection = {
@@ -220,6 +240,7 @@ export const BRANDS: Record<BrandId, Brand> = {
         ],
       },
       WEBHOOKS_DOCS,
+      mcpDocs('Shalom'),
     ],
     errors: {
       intro:
@@ -371,6 +392,7 @@ Retry-After: 900
         ],
       },
       WEBHOOKS_DOCS,
+      mcpDocs('Olva'),
     ],
     quickstart: [
       {
@@ -471,6 +493,7 @@ Retry-After: 900
           { method: 'GET', path: '/catalogs', summary: 'Catálogos de SUNAT que usa la API', cost: 'gratis' },
         ],
       },
+      mcpDocs('SUNAT'),
     ],
     quickstart: [
       {

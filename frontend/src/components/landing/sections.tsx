@@ -272,6 +272,59 @@ export function Faq({ brand, title, items }: { brand: Brand; title: string; item
   );
 }
 
+const AI_CLIENTS = ['ChatGPT', 'Claude', 'Codex', 'Cursor', 'VS Code'];
+
+/** Enlace del hero a /mcp: "conecta tu Shalom con ChatGPT, Claude o Codex". Hereda el color del hero. */
+export function McpHeroLink({ product, className }: { product: string; className?: string }) {
+  return (
+    <Link href="/mcp" className={cn('group inline-flex flex-wrap items-center gap-2 self-start text-[15px] font-semibold', className)}>
+      <span className="rounded-full bg-current/15 px-2 py-0.5 text-xs uppercase tracking-wide">Nuevo</span>
+      <span className="underline-offset-4 group-hover:underline">Conecta tu {product} con ChatGPT, Claude o Codex</span>
+      <ArrowRight size={16} aria-hidden className="transition-transform group-hover:translate-x-0.5" />
+    </Link>
+  );
+}
+
+/** Sección de la landing que vende el servidor MCP y lleva a /mcp. */
+export function McpBand({ brand, prompts }: { brand: Brand; prompts: string[] }) {
+  return (
+    <section id="mcp" className="bg-white py-24">
+      <Reveal className={container}>
+        <div className="flex flex-wrap items-center gap-10 rounded-[24px] bg-[var(--dark)] p-8 text-white md:p-12">
+          <div className="flex min-w-0 flex-[1_1_380px] flex-col gap-4">
+            <span className="text-[15px] font-bold text-[var(--signature)]">{brand.product} MCP</span>
+            <h2 className={cn('text-[clamp(30px,3.8vw,48px)]', DISPLAY[brand.id])}>
+              Conecta tu {brand.product} con ChatGPT, Claude o Codex
+            </h2>
+            <p className="text-lg leading-relaxed text-[var(--on-dark-muted)]">
+              Con nuestro servidor MCP, tu asistente de IA usa {brand.name} por ti: le escribes lo que necesitas y te responde con los datos reales de tu cuenta.
+              Sin instalar nada y con la misma API key.
+            </p>
+            <ul className="flex flex-wrap gap-2" aria-label="Clientes compatibles">
+              {AI_CLIENTS.map((c) => (
+                <li key={c} className="rounded-full bg-white/10 px-3 py-1 text-sm font-medium">{c}</li>
+              ))}
+            </ul>
+            <Link
+              href="/mcp"
+              className="mt-2 inline-flex items-center gap-2 self-start rounded-xl bg-white px-5 py-3 font-semibold text-[var(--dark)] transition-colors hover:bg-[var(--tint)]"
+            >
+              Cómo conectarlo <ArrowRight size={18} />
+            </Link>
+          </div>
+          <ul className="flex min-w-0 flex-[1_1_340px] flex-col gap-3">
+            {prompts.slice(0, 3).map((p) => (
+              <li key={p} className="rounded-2xl bg-white/[0.07] px-5 py-4 leading-relaxed ring-1 ring-white/10">
+                “{p}”
+              </li>
+            ))}
+          </ul>
+        </div>
+      </Reveal>
+    </section>
+  );
+}
+
 export function CtaBand({ brand, title, text }: { brand: Brand; title: string; text: string }) {
   const olva = brand.id === 'olva';
   return (

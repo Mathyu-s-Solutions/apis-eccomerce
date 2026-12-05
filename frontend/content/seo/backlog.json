@@ -62,6 +62,24 @@
     "angle": "Cómo consultar el estado de una guía de Olva Courier desde tu sistema, qué historial de eventos devuelve la API y cómo mostrarlo en la página del pedido."
   },
   {
+    "slug": "conectar-shalom-con-chatgpt-y-claude",
+    "site": "shalom",
+    "keyword": "shalom mcp",
+    "angle": "Qué es Shalom MCP y cómo conectar Shalom con ChatGPT, Claude o Codex en minutos (la URL del servidor MCP con la API key y los pasos de cada cliente), qué le puedes pedir a la IA (rastrear guías, buscar la agencia más cercana, cotizar, crear guías con Shalom Pro) y cómo usarlo con cuidado (una key solo para la IA, confirmar antes de crear una guía)."
+  },
+  {
+    "slug": "conectar-sunat-con-chatgpt-y-claude",
+    "site": "sunat",
+    "keyword": "sunat mcp",
+    "angle": "Cómo conectar SUNAT con ChatGPT, Claude o Codex con un servidor MCP: consultar RUC y DNI, tipo de cambio y SIRE, y emitir boletas y facturas electrónicas pidiéndoselo a la IA; probar primero con la empresa en beta y confirmar los datos antes de emitir en producción."
+  },
+  {
+    "slug": "conectar-olva-con-chatgpt-y-claude",
+    "site": "olva",
+    "keyword": "olva mcp",
+    "angle": "Qué es Olva MCP y cómo conectar Olva Courier con ChatGPT, Claude o Codex: rastrear decenas de guías en una sola consulta, cotizar por ubigeo, ubicar oficinas y registrar envíos pidiéndoselo a la IA, con los pasos de cada cliente."
+  },
+  {
     "slug": "rastrear-envios-shalom-por-api",
     "site": "shalom",
     "keyword": "rastrear envío shalom api",

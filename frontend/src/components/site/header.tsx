@@ -65,6 +65,7 @@ export async function Header({ site }: { site: Site }) {
                   <SiteLink key={id} site={id} className={navLink}>{BRANDS[id].product}</SiteLink>
                 ))}
                 <Link href="/pricing" className={navLink}>Precios</Link>
+                <Link href="/mcp" className={navLink} title="Conecta tus APIs con ChatGPT, Claude o Codex">MCP</Link>
                 {hasGuides && <Link href="/guias" className={navLink}>Guías</Link>}
               </>
             ) : (
@@ -73,6 +74,7 @@ export async function Header({ site }: { site: Site }) {
                   <Link key={s.href} href={s.href} className={navLink}>{s.label}</Link>
                 ))}
                 <Link href="/docs" className={navLink}>Documentación</Link>
+                <Link href="/mcp" className={navLink} title={`Conecta ${site.product} con ChatGPT, Claude o Codex`}>MCP</Link>
                 <Link href="/pricing" className={navLink}>Precios</Link>
                 {hasGuides && <Link href="/guias" className={navLink}>Guías</Link>}
               </>

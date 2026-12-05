@@ -85,6 +85,11 @@ export function HubLanding() {
                 Ver precios
               </Link>
             </div>
+            <Link href="/mcp" className="group inline-flex flex-wrap items-center gap-2 self-start text-[15px] font-semibold text-[var(--tint)]">
+              <span className="rounded-full bg-white/15 px-2 py-0.5 text-xs uppercase tracking-wide">Nuevo</span>
+              <span className="underline-offset-4 group-hover:underline">Conecta Shalom, Olva y SUNAT con ChatGPT, Claude o Codex</span>
+              <ArrowRight size={16} aria-hidden />
+            </Link>
           </Stagger>
           <div className="flex min-w-0 flex-[1_1_380px] justify-center">
             <PanelPreview />

@@ -53,6 +53,7 @@ export function Footer({ site }: { site: Site }) {
                   <li key={id}><SiteLink site={id} className={link}>{BRANDS[id].name}</SiteLink></li>
                 ))}
                 <li><SiteLink site="hub" path="/pricing" className={link}>Precios y packs</SiteLink></li>
+                <li><SiteLink site="hub" path="/mcp" className={link}>MCP para ChatGPT, Claude y Codex</SiteLink></li>
                 <li><Link href="/status" className={link}>Estado del servicio</Link></li>
               </ul>
             </div>
@@ -62,6 +63,7 @@ export function Footer({ site }: { site: Site }) {
                 <ul className="space-y-2">
                   <li><Link href="/" className={link}>Inicio</Link></li>
                   <li><Link href="/docs" className={link}>Documentación</Link></li>
+                  <li><Link href="/mcp" className={link}>{site.product} MCP (ChatGPT, Claude)</Link></li>
                   <li><Link href="/pricing" className={link}>Precios</Link></li>
                 </ul>
               </div>

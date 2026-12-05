@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 import { getSite } from '@/lib/brand-server';
 import { BRAND_IDS, BRANDS } from '@/lib/brands';
@@ -57,6 +58,19 @@ export default async function DocsPage() {
           <ButtonLink href={panelHref(`/dashboard/keys?product=${brand.id}`)} size="sm">Crear mi API key</ButtonLink>
         </div>
       </section>
+
+      {/* MCP */}
+      <Link href="/mcp" className="group mt-8 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[var(--border)] bg-[var(--accent-soft)] p-5 transition-colors hover:border-[var(--accent)]">
+        <span>
+          <span className="block font-semibold">¿Lo quieres usar desde ChatGPT, Claude o Codex?</span>
+          <span className="text-sm text-[var(--muted)]">
+            Conecta {brand.product} con tu asistente de IA con nuestro servidor MCP: la misma API key y la misma cuota, sin escribir código.
+          </span>
+        </span>
+        <span className="inline-flex items-center gap-1 text-sm font-semibold text-[var(--accent)]">
+          {brand.product} MCP <ArrowRight size={14} />
+        </span>
+      </Link>
 
       {/* Quickstart */}
       <section className="mt-12">
@@ -144,7 +158,8 @@ function DocsIndex() {
     <div className="mx-auto max-w-5xl px-4 py-14">
       <h1 className="text-4xl font-bold tracking-tight">Documentación</h1>
       <p className="mt-3 max-w-2xl text-[var(--muted)]">
-        Todas las APIs usan la misma cuenta y el mismo header <code className="rounded bg-[var(--surface)] px-1.5 py-0.5 text-sm">x-api-key</code>. Elige una:
+        Todas las APIs usan la misma cuenta y el mismo header <code className="rounded bg-[var(--surface)] px-1.5 py-0.5 text-sm">x-api-key</code>. Elige una
+        o <Link href="/mcp" className="font-medium text-[var(--accent)] hover:underline">conéctalas con ChatGPT, Claude o Codex (MCP)</Link>:
       </p>
       <div className="mt-8 grid gap-4 md:grid-cols-3">
         {BRAND_IDS.map((id) => (

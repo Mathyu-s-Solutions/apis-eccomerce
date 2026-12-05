@@ -101,7 +101,7 @@ const done = (topic) => fs.existsSync(path.join(GUIDES_DIR, `${topic.slug}.md`))
 // Datos del producto (lo único que el artículo puede afirmar sobre nosotros)
 
 function sitePages(siteId) {
-  const common = ['/ (inicio)', '/docs (documentación)', '/pricing (precios)'];
+  const common = ['/ (inicio)', '/docs (documentación)', '/pricing (precios)', '/mcp (servidor MCP: conectar la API con ChatGPT, Claude o Codex)'];
   if (siteId === 'shalom' || siteId === 'olva') {
     return [...common, '/agencias (directorio de agencias por departamento)', '/agencias/<departamento> (ej. /agencias/arequipa, /agencias/la-libertad)'];
   }
@@ -143,6 +143,23 @@ POST /v1/sunat/cpe/validez (validez de un comprobante de cualquier emisor): { "r
 
 Empresas: POST /v1/sunat/companies { ruc, razon_social, direccion, ubigeo } la registra en beta (puede emitir de prueba sin certificado). Para pasar a producción ("ambiente": "produccion") hacen falta sol_usuario (usuario secundario SOL), sol_clave y certificado (el .pfx/.p12 en base64) con certificado_clave; las guías de remisión en producción usan además api_client_id y api_client_secret (credenciales de API de SUNAT). GET /v1/sunat/companies dice por empresa listo_para_produccion y faltantes_para_produccion.`;
 
+/**
+ * Cómo se conecta el servidor MCP en cada cliente (frontend/src/lib/mcp.ts, página /mcp).
+ * Si cambian los pasos o las herramientas allá (o en backend/src/modules/mcp), actualizar aquí.
+ */
+function mcpFacts(brand) {
+  const url = `${API_URL}/v1/${brand.id}/mcp`;
+  return [
+    `Servidor MCP de ${brand.product} (página /mcp del sitio): ${url} (Streamable HTTP, sin instalar nada). El de todas las APIs: ${API_URL}/v1/mcp.`,
+    '- ChatGPT (web): Configuración → Aplicaciones y conectores → Configuración avanzada → modo desarrollador (depende del plan); crear un conector con la URL ' + url + '?key=TU_API_KEY y autenticación "Sin autenticación".',
+    '- Claude (claude.ai, Desktop, móvil): Configuración → Conectores → Agregar conector personalizado, con la URL ' + url + '?key=TU_API_KEY.',
+    `- Codex (CLI y extensión): en ~/.codex/config.toml, [mcp_servers.${brand.id}] con url = "${url}" y bearer_token_env_var = "MATHYU_API_KEY".`,
+    `- Claude Code: claude mcp add --transport http ${brand.id} ${url} --header "x-api-key: TU_API_KEY".`,
+    '- Cursor (~/.cursor/mcp.json) y VS Code (.vscode/mcp.json): la URL y la cabecera x-api-key.',
+    '- Cada herramienta llama a un endpoint de la API con la key del cliente: gasta la misma cuota. Las que crean guías o emiten y anulan comprobantes son operaciones reales.',
+  ].join('\n');
+}
+
 function brandFacts(brand) {
   const lines = [
     `Producto: ${brand.name} (${brand.tagline}).`,
@@ -158,9 +175,11 @@ function brandFacts(brand) {
   ];
   for (const s of brand.docs) {
     lines.push(`## ${s.title}: ${s.description}`);
+    for (const n of s.notes ?? []) lines.push(`  Nota: ${n}`);
     for (const e of s.endpoints) lines.push(`- ${e.method} ${e.absolute ? e.path : `${brand.apiPrefix}${e.path}`} — ${e.summary}${e.cost ? ` (${e.cost})` : ''}`);
   }
   if (brand.id === 'sunat') lines.push('', SUNAT_FIELDS);
+  lines.push('', mcpFacts(brand));
   lines.push('', 'Ejemplos oficiales de la documentación:');
   for (const q of brand.quickstart) lines.push(`### ${q.label}`, '```', q.code, '```');
   lines.push('', 'Planes (precio mensual en soles):');
@@ -334,7 +353,7 @@ function apiRoutes(siteId) {
 
 function internalPathOk(siteId, href, guides) {
   const p = href.split(/[?#]/)[0].replace(/(.)\/$/, '$1');
-  const pages = new Set(['/', '/docs', '/pricing', ...guides.filter((g) => g.site === siteId).map((g) => `/guias/${g.slug}`)]);
+  const pages = new Set(['/', '/docs', '/pricing', '/mcp', ...guides.filter((g) => g.site === siteId).map((g) => `/guias/${g.slug}`)]);
   if (siteId === 'hub') pages.add('/register');
   if (siteId === 'shalom' || siteId === 'olva') {
     pages.add('/agencias');

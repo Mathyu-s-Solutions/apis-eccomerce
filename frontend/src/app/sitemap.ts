@@ -22,6 +22,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { path: '/', priority: 1, changeFrequency: 'weekly' },
     { path: '/pricing', priority: 0.9, changeFrequency: 'monthly' },
     { path: '/docs', priority: site.id === 'hub' ? 0.6 : 0.8, changeFrequency: 'monthly' },
+    // "shalom mcp", "conectar sunat con chatgpt": la página de cada servidor MCP.
+    { path: '/mcp', priority: 0.8, changeFrequency: 'monthly' },
     // El registro vive en el panel (con dominios propios, solo en el dominio central).
     ...(site.id === 'hub' ? [{ path: '/register', priority: 0.5, changeFrequency: 'yearly' as const }] : []),
     { path: '/status', priority: 0.3, changeFrequency: 'hourly' },

@@ -10,7 +10,8 @@ import { BatchRoutes } from './batch-routes';
 import { CountUp, Marquee, Reveal, Stagger } from './motion';
 import { QuoteBuilder } from './quote-builder';
 import { ParcelsScene } from './scenes';
-import { container, CtaBand, DISPLAY, Faq, Features, Pricing, SectionHeading, Steps } from './sections';
+import { MCP_PROMPTS } from '@/lib/mcp';
+import { container, CtaBand, DISPLAY, Faq, Features, McpBand, McpHeroLink, Pricing, SectionHeading, Steps } from './sections';
 
 export function OlvaLanding({ brand, apiUrl }: { brand: Brand; apiUrl: string }) {
   const stats = agencyStats('olva');
@@ -39,6 +40,7 @@ export function OlvaLanding({ brand, apiUrl }: { brand: Brand; apiUrl: string })
                 Ver documentación
               </Link>
             </div>
+            <McpHeroLink product="Olva" />
             <dl className="mt-2 grid max-w-xl grid-cols-3 gap-4 border-t-2 border-[#020617] pt-6">
               <Stat value={stats.total} label="oficinas en el catálogo" />
               <Stat value={50} label="guías por llamada en lote" />
@@ -134,6 +136,7 @@ export function OlvaLanding({ brand, apiUrl }: { brand: Brand; apiUrl: string })
       </section>
 
       <Features brand={brand} title="Todo Olva, sin pelearte con su web" />
+      <McpBand brand={brand} prompts={MCP_PROMPTS.olva} />
       <Steps brand={brand} />
       <Pricing brand={brand} title="Paga solo por lo que usas" />
       <Faq brand={brand} title="Preguntas frecuentes sobre la API de Olva" items={landingFaq(brand)} />

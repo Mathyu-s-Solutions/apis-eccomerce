@@ -7,7 +7,8 @@ import { DocumentBuilder } from './document-builder';
 import { CountUp, Reveal, Stagger } from './motion';
 import { RucValidator } from './ruc-validator';
 import { ReceiptsScene } from './scenes';
-import { container, CtaBand, DISPLAY, Features, Pricing, SectionHeading, Steps } from './sections';
+import { MCP_PROMPTS } from '@/lib/mcp';
+import { container, CtaBand, DISPLAY, Features, McpBand, McpHeroLink, Pricing, SectionHeading, Steps } from './sections';
 import { SunatPipeline } from './sunat-pipeline';
 
 export function SunatLanding({ brand }: { brand: Brand }) {
@@ -41,6 +42,7 @@ export function SunatLanding({ brand }: { brand: Brand }) {
                 Ver documentación
               </Link>
             </div>
+            <McpHeroLink product="SUNAT" className="text-[var(--primary)]" />
             <dl className="mt-2 grid max-w-xl grid-cols-3 gap-4 border-t border-[#DEE3EA] pt-6">
               <Stat value={6} label="comprobantes y guías" />
               <Stat value={18} suffix="%" label="IGV calculado por ti" />
@@ -118,6 +120,7 @@ export function SunatLanding({ brand }: { brand: Brand }) {
       </section>
 
       <Features brand={brand} title="Facturación sin XML a mano" />
+      <McpBand brand={brand} prompts={MCP_PROMPTS.sunat} />
       <Steps brand={brand} />
       <Pricing brand={brand} title="Paga por comprobante emitido" />
       <CtaBand brand={brand} title="¿Listo para facturar desde tu código?" text="Crea tu cuenta gratis, registra tu empresa y emite en SUNAT beta hoy mismo. Pasas a producción cuando subes tu certificado." />

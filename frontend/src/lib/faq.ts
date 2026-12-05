@@ -27,6 +27,10 @@ const BY_BRAND: Partial<Record<BrandId, FaqItem[]>> = {
       a: 'Sí. Conectas una vez tu cuenta de pro.shalom.pe (la contraseña se guarda cifrada), registras el envío con POST /v1/shalom/shipments y descargas el rótulo y el ticket en PDF. Con el plan Plataforma conectas una cuenta por negocio y eliges cuál usar en cada guía.',
     },
     {
+      q: '¿Puedo conectar Shalom con ChatGPT, Claude o Codex?',
+      a: 'Sí. Shalom MCP es nuestro servidor MCP: lo agregas en ChatGPT, Claude, Codex, Cursor o VS Code con tu API key y le pides en palabras que rastree una guía, busque la agencia más cercana, cotice o cree un envío. Los pasos para cada uno están en la página MCP de este sitio (/mcp).',
+    },
+    {
       q: '¿Sirve para WooCommerce, Shopify o n8n?',
       a: 'Sí: es una API REST con JSON, así que la llamas desde el backend de tu tienda, un plugin propio o el nodo HTTP Request de n8n, Make o Zapier, con tu API key en el header x-api-key.',
     },
@@ -43,6 +47,10 @@ const BY_BRAND: Partial<Record<BrandId, FaqItem[]>> = {
     {
       q: '¿Necesito una cuenta de Olva para registrar envíos?',
       a: 'No. POST /v1/olva/shipments registra el envío como en la web de registro de Olva: pagas con un código de PagoEfectivo, al dejar el paquete en la tienda o paga el destinatario, y descargas el rótulo en PDF.',
+    },
+    {
+      q: '¿Puedo conectar Olva con ChatGPT, Claude o Codex?',
+      a: 'Sí. Olva MCP es nuestro servidor MCP: lo agregas en ChatGPT, Claude, Codex, Cursor o VS Code con tu API key y le pides en palabras que rastree tus guías, cotice un envío, ubique una oficina o registre el envío. Los pasos para cada uno están en la página MCP de este sitio (/mcp).',
     },
     {
       q: '¿Sirve para WooCommerce, Shopify o n8n?',

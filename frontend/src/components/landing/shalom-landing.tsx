@@ -10,7 +10,8 @@ import { AgencyMap } from './agency-map';
 import { CodeTabs } from './code-tabs';
 import { CountUp, Marquee, Reveal, Stagger } from './motion';
 import { PeruScene } from './scenes';
-import { container, CtaBand, DISPLAY, Faq, Features, Pricing, SectionHeading, Steps } from './sections';
+import { MCP_PROMPTS } from '@/lib/mcp';
+import { container, CtaBand, DISPLAY, Faq, Features, McpBand, McpHeroLink, Pricing, SectionHeading, Steps } from './sections';
 import { TrackDemo } from './track-demo';
 
 const k = (s: string) => <span className="text-[#A9C8FF]">{s}</span>;
@@ -48,6 +49,7 @@ export function ShalomLanding({ brand, apiUrl }: { brand: Brand; apiUrl: string 
               </Link>
             </div>
             <p className="text-[15px] text-[#A9B1D3]">Empieza gratis con {freePlan('shalom').monthlyLimit} consultas al mes para probar. Paga con Yape o Plin cuando necesites más.</p>
+            <McpHeroLink product="Shalom" className="text-[var(--tint)]" />
             <dl className="mt-2 grid max-w-xl grid-cols-3 gap-4 border-t border-white/15 pt-6">
               <Stat value={stats.total} label="agencias en el catálogo" />
               <Stat value={stats.departments} label="departamentos con cobertura" />
@@ -192,6 +194,7 @@ export function ShalomLanding({ brand, apiUrl }: { brand: Brand; apiUrl: string 
       </section>
 
       <Features brand={brand} title="Todo lo que necesitas de Shalom" />
+      <McpBand brand={brand} prompts={MCP_PROMPTS.shalom} />
       <Steps brand={brand} />
       <Pricing brand={brand} title="Paga solo por lo que usas" />
       <Faq brand={brand} title="Preguntas frecuentes sobre la API de Shalom" items={landingFaq(brand)} />
