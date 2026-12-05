@@ -18,13 +18,31 @@ export const PRO_ACCOUNT_REF_HINT = 'account: el identificador de la cuenta de S
 export const SHALOM_PACKAGES = ['envelope', 'xxs', 'xs', 's', 'm', 'l', 'custom'] as const;
 export type ShalomPackage = (typeof SHALOM_PACKAGES)[number];
 
-/** Lo que Shalom deja declarar (solo persona natural y con guías de remisión). */
+/**
+ * "Declaración jurada · Usted declara enviar" de Shalom Pro, con el texto exacto de sus
+ * opciones (`sworn-declaration-*.js` del portal, 4-dic-2026). Shalom la exige si ni el
+ * remitente ni el destinatario tienen RUC (ver `needsDeclaration`), con o sin guías de remisión.
+ */
 export const SHALOM_DECLARATIONS = {
-  personal: 'Articulos de uso personal',
-  documents: 'Documentos',
-  clothes: 'Ropa',
-  appliances: 'Electrodomesticos',
+  documents: 'Documentos (Uso personal)',
+  clothes: 'Ropa (Uso personal)',
+  appliances: 'Electrodomésticos (Uso personal)',
+  shoes: 'Calzado (Uso personal)',
+  parts: 'Repuestos (Uso personal)',
+  toys: 'Juguetes (Uso personal)',
+  cosmetics: 'Cosméticos / Bisutería (Uso personal)',
+  tools: 'Herramientas / Ferretería (Uso personal)',
 } as const;
+export type ShalomDeclaration = keyof typeof SHALOM_DECLARATIONS;
+const DECLARATION_KEYS = Object.keys(SHALOM_DECLARATIONS) as [ShalomDeclaration, ...ShalomDeclaration[]];
+
+/** Como el portal: la declaración va salvo que el remitente o el destinatario tenga RUC (11 dígitos). */
+export function needsDeclaration(senderDocument: string, recipientDocument: string): boolean {
+  return senderDocument.length !== 11 && recipientDocument.length !== 11;
+}
+
+export const DECLARATION_HINT =
+  `declaration: lo que envías, para la declaración jurada de Shalom Pro: ${DECLARATION_KEYS.map((k) => `${k} (${SHALOM_DECLARATIONS[k]})`).join(', ')}`;
 
 /** Claves que Shalom Pro no acepta (números repetidos o consecutivos), más 0000 y 0123. */
 export const WEAK_SECURITY_CODES = ['0000', '1111', '2222', '3333', '4444', '5555', '6666', '7777', '8888', '9999', '0123', '1234', '2345', '3456', '4567', '5678', '6789'];
@@ -105,12 +123,13 @@ export const ShalomShipmentSchema = z
     senderPhone: phone.optional(),
     /** Clave de 4 dígitos para recoger el envío; si no la mandas, se genera una. */
     securityCode: z.string().trim().regex(/^\d{4}$/, 'securityCode: 4 dígitos').optional(),
-    /** Guías de remisión que acompañan la carga. */
+    /** Guías de remisión que acompañan la carga (opcionales). */
     referralGuides: z
       .array(z.object({ series: z.string().trim().min(1).max(10), number: z.string().trim().min(1).max(20) }))
       .max(10)
       .optional(),
-    declaration: z.enum(Object.keys(SHALOM_DECLARATIONS) as [keyof typeof SHALOM_DECLARATIONS, ...Array<keyof typeof SHALOM_DECLARATIONS>]).optional(),
+    /** Declaración jurada: la pide Shalom Pro entre personas naturales; con RUC de un lado no se manda. */
+    declaration: z.enum(DECLARATION_KEYS, { error: DECLARATION_HINT }).optional(),
   })
   .superRefine((v, ctx) => {
     const issue: Issue = (path, message) => ctx.addIssue({ code: 'custom', path, message });
@@ -123,10 +142,6 @@ export const ShalomShipmentSchema = z
     }
     if (v.securityCode && WEAK_SECURITY_CODES.includes(v.securityCode)) {
       issue(['securityCode'], 'Por seguridad la clave no puede tener números repetidos ni consecutivos.');
-    }
-    if (v.declaration) {
-      if (!v.referralGuides?.length) issue(['declaration'], 'La declaración jurada va con al menos una guía de remisión (referralGuides).');
-      if (type === 'RUC') issue(['declaration'], 'La declaración jurada solo es para persona natural.');
     }
   });
 export type ShalomShipmentDto = z.infer<typeof ShalomShipmentSchema>;

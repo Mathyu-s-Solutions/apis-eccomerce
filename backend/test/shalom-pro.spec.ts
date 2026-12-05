@@ -10,6 +10,7 @@ import { guideKey, ShalomGuideCache } from '../src/modules/shalom/shalom-guide-c
 import { CookieJar, type ShalomProClient, ShalomProSessionExpired } from '../src/modules/shalom/pro/shalom-pro.client';
 import {
   buildServiceOrder,
+  declarationOf,
   generateSecurityCode,
   PRO_ACCOUNTS_LIMIT,
   moreAccountsHint,
@@ -26,6 +27,7 @@ const shipment = (over: Record<string, unknown> = {}): ShalomShipmentDto =>
     destination: '7',
     package: 'xs',
     recipient: { document: '12345678', name: 'MARIA', paternalSurname: 'PEREZ', maternalSurname: 'GOMEZ', phone: '987654321' },
+    declaration: 'clothes',
     ...over,
   });
 
@@ -93,13 +95,21 @@ describe('ShalomShipmentSchema', () => {
     expect(errors({ recipient: { ...recipient, document: '30123456789' } })).toContain('recipient.document');
   });
 
-  it('rechaza claves débiles y la declaración sin guías de remisión', () => {
+  it('rechaza claves débiles', () => {
     expect(errors({ securityCode: '1234' })).toEqual(['securityCode']);
     expect(errors({ securityCode: '7777' })).toEqual(['securityCode']);
     expect(errors({ securityCode: '4821' })).toEqual([]);
-    expect(errors({ declaration: 'clothes' })).toEqual(['declaration']);
-    expect(errors({ declaration: 'clothes', referralGuides: [{ series: 'T001', number: '45' }] })).toEqual([]);
     expect(errors({ destination: '220' })).toEqual(['destination']);
+  });
+
+  it('la declaración jurada va sola, sin guías de remisión, y solo con las opciones de Shalom Pro', () => {
+    expect(errors({ declaration: 'clothes', referralGuides: undefined })).toEqual([]);
+    expect(errors({ declaration: 'tools', referralGuides: [{ series: 'T001', number: '45' }] })).toEqual([]);
+    // Con RUC de un lado no se manda, pero tampoco se rechaza: la guía sale sin ella.
+    expect(errors({ declaration: 'shoes', recipient: { document: '20123456789', name: 'MI EMPRESA SAC', phone: '987654321' } })).toEqual([]);
+    // "Articulos de uso personal" ya no está entre las opciones del portal.
+    const r = ShalomShipmentSchema.safeParse({ ...shipment(), declaration: 'personal' });
+    expect(r.success ? [] : r.error.issues.map((i) => [i.path.join('.'), i.message])).toEqual([['declaration', expect.stringContaining('clothes (Ropa (Uso personal))')]]);
   });
 
   it('acepta el identificador de la cuenta (id del negocio) y rechaza otros caracteres', () => {
@@ -139,6 +149,25 @@ describe('senderOf', () => {
   });
 });
 
+describe('declarationOf', () => {
+  const ruc = { document: '20123456789', name: 'MI EMPRESA SAC', phone: '987654321' };
+
+  it('entre personas naturales la pide, como el portal', () => {
+    expect(declarationOf(shipment({ declaration: 'toys' }), '44556677')).toBe('toys');
+    expect(() => declarationOf(shipment({ declaration: undefined }), '44556677')).toThrow(BadRequestException);
+    expect(() => declarationOf(shipment({ declaration: undefined }), '44556677')).toThrow(/declaration: .*clothes \(Ropa \(Uso personal\)\)/);
+    // CE y pasaporte también son persona natural.
+    expect(() => declarationOf(shipment({ declaration: undefined, recipient: { ...ruc, document: '123456789', paternalSurname: 'A', maternalSurname: 'B' } }), '44556677')).toThrow(BadRequestException);
+  });
+
+  it('con RUC de un lado no la manda, aunque venga', () => {
+    expect(declarationOf(shipment({ declaration: 'clothes', recipient: ruc }), '44556677')).toBeNull();
+    expect(declarationOf(shipment({ declaration: undefined, recipient: ruc }), '44556677')).toBeNull();
+    expect(declarationOf(shipment({ declaration: 'clothes' }), '20123456789')).toBeNull();
+    expect(declarationOf(shipment({ declaration: undefined }), '10445566771')).toBeNull();
+  });
+});
+
 describe('buildServiceOrder', () => {
   const base = {
     origin: { ter_id: 220 },
@@ -148,10 +177,11 @@ describe('buildServiceOrder', () => {
     sender: { document: '44556677', documentType: 'DNI' as const, name: 'JUAN', paternalSurname: 'RAMOS', maternalSurname: 'DIAZ', phone: '912345678', email: null },
     recipientUuid: 'uuid-1',
     securityCode: '4821',
+    declaration: null,
   };
 
   it('arma el cuerpo del formulario "Envía ya"', () => {
-    const body = buildServiceOrder({ ...base, dto: shipment({ referralGuides: [{ series: 'T001', number: '45' }] }) });
+    const body = buildServiceOrder({ ...base, dto: shipment({ referralGuides: [{ series: 'T001', number: '45' }] }), declaration: 'clothes' });
     expect(body).toMatchObject({
       origen: 220,
       destino: 7,
@@ -167,8 +197,9 @@ describe('buildServiceOrder', () => {
       clave: '4821',
       aereo: 0,
       grrs: '[{"guide":"45","series":"T001"}]',
-      declaracion_jurada: '',
+      declaracion_jurada: 'Ropa (Uso personal)',
     });
+    expect(buildServiceOrder({ ...base, dto: shipment() })).toMatchObject({ grrs: '[]', declaracion_jurada: '' });
   });
 
   it('marca el destino aéreo con 0 y manda las medidas de otra medida', () => {
@@ -351,8 +382,19 @@ describe('ShalomProService', () => {
       recipient: { document: '12345678', alreadyRegistered: false },
       label: '/v1/shalom/shipments/999001/label',
     });
+    expect(result.declaration).toBe('clothes');
     const save = pro.calls.find((c) => c.path === '/envia_ya/service_order/save')?.body as Record<string, unknown>;
-    expect(save).toMatchObject({ origen: 220, destino: 7, tipo_producto: 5, costo: 12, destinatario_uuid: 'uuid-new', clave: '4821', remitente_telefono: '912345678' });
+    expect(save).toMatchObject({
+      origen: 220,
+      destino: 7,
+      tipo_producto: 5,
+      costo: 12,
+      destinatario_uuid: 'uuid-new',
+      clave: '4821',
+      remitente_telefono: '912345678',
+      grrs: '[]',
+      declaracion_jurada: 'Ropa (Uso personal)',
+    });
     expect(pro.calls.find((c) => c.path === '/service-orders/recipients/save')?.body).toEqual({
       document: '12345678',
       first_name: 'MARIA',
@@ -392,6 +434,19 @@ describe('ShalomProService', () => {
     expect(result.oseId).toBe('999001');
     expect(pro.logins()).toBe(2);
     expect(JSON.parse(pro.secrets.open(pro.rows.get('user-1/default').session))).toMatchObject({ enviashalom_session: 's2' });
+  });
+
+  it('sin declaración jurada entre personas naturales responde 400 sin registrar nada', async () => {
+    const pro = fakePro();
+    await pro.service.connect('user-1', { email: 'a@b.pe', password: 'x' });
+    await expect(pro.service.createShipment('user-1', shipment({ declaration: undefined }))).rejects.toThrow(/Shalom Pro pide la declaración jurada/);
+    expect(pro.paths()).not.toContain('/service-orders/recipients/save');
+    expect(pro.paths()).not.toContain('/envia_ya/service_order/save');
+    // A una empresa (RUC) sale sin ella, como en el portal.
+    const company = { document: '20123456789', name: 'MI EMPRESA SAC', phone: '987654321' };
+    const result = await pro.service.createShipment('user-1', shipment({ declaration: 'clothes', recipient: company }));
+    expect(result.declaration).toBeNull();
+    expect(pro.calls.find((c) => c.path === '/envia_ya/service_order/save')?.body).toMatchObject({ declaracion_jurada: '' });
   });
 
   it('valida la ruta con las agencias de Shalom Pro antes de registrar', async () => {

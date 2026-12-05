@@ -212,10 +212,15 @@ Necesita BD, `SUNAT_SECRETS_KEY` (cifra la contraseña y la sesión) y el captch
 2. `POST /v1/shalom/shipments` (1 consulta): `origin` y `destination` (code de
    `/agencies`), `air`, `package` (`envelope`, `xxs`…`l` o `custom` con `weightKg` o
    medidas), `quantity`, `payer`, `recipient` (`document`, `name`, apellidos salvo RUC,
-   `phone`), y opcionales `senderPhone`, `securityCode` (si falta se genera),
-   `referralGuides` y `declaration`. Valida la ruta con las agencias de Shalom Pro, pide
+   `phone`), `declaration` y opcionales `senderPhone`, `securityCode` (si falta se
+   genera) y `referralGuides`. Valida la ruta con las agencias de Shalom Pro, pide
    la tarifa y registra la guía. Devuelve `orderNumber` + `orderCode` (ya quedan en el
    caché de guías), `securityCode`, `oseId` y `price`.
+   `declaration` es la declaración jurada ("Usted declara enviar"), que Shalom Pro exige
+   desde el 4-dic-2026 cuando ni el remitente ni el destinatario tienen RUC (11 dígitos),
+   con o sin guías de remisión: `documents`, `clothes`, `appliances`, `shoes`, `parts`,
+   `toys`, `cosmetics`, `tools` (`SHALOM_DECLARATIONS` tiene el texto exacto de cada una).
+   Si falta y hace falta, 400 antes de registrar nada; con RUC de un lado no se manda.
    `custom` ("Otra medida" en Shalom Pro) es para lo que no entra en las cajas: manda
    `weightKg` y `lengthCm`, `widthCm`, `heightCm`. Shalom Pro las recibe en metros (2
    decimales) y la API en cm: se convierten (`cmToMeters`). Topes de su formulario: cada

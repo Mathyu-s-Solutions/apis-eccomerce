@@ -31,6 +31,7 @@ const SHIPMENT_EXAMPLE = {
   quantity: 1,
   payer: 'sender',
   recipient: { document: '12345678', name: 'MARIA', paternalSurname: 'PEREZ', maternalSurname: 'GOMEZ', phone: '987654321' },
+  declaration: 'clothes',
 };
 
 /** La cuenta de Shalom Pro es del cliente del portal: hace falta una key con dueño. */
@@ -167,7 +168,9 @@ export class ShalomProController {
       `\`package\`: ${SHALOM_PACKAGES.join(', ')} (\`custom\` = otra medida, para lo que pesa más de 10 kg o no entra en el Paquete L: \`weightKg\` (hasta 500) y las medidas en cm, hasta 150 por lado: \`lengthCm\`, \`widthCm\`, \`heightCm\`; cotízalo antes con POST /shipments/quote). ` +
       'Algunas agencias solo reciben hasta cierto tamaño o peso: míralo en `receiveLimit` de GET /agencies. ' +
       'Si Shalom ya tiene al destinatario por su documento, usa los datos que tiene registrados. `securityCode` (4 dígitos) es la clave para recoger: si no la mandas se genera una. ' +
-      `\`declaration\` (${Object.keys(SHALOM_DECLARATIONS).join(', ')}) va con \`referralGuides\` y solo para persona natural. ` +
+      `\`declaration\` es la declaración jurada ("Usted declara enviar"): ${Object.keys(SHALOM_DECLARATIONS).join(', ')}. ` +
+      'Shalom Pro la exige cuando el remitente y el destinatario son personas naturales (sin ella responde 400); si uno de los dos tiene RUC no se manda y la respuesta trae `declaration: null`. ' +
+      'No necesita guías de remisión: `referralGuides` es opcional. ' +
       'Con varias cuentas conectadas (planes Plataforma y Empresarial), `account` dice con cuál se crea. ' +
       'Devuelve `orderNumber` + `orderCode` (sirven para POST /track sin gastar captcha), `oseId`, el precio y las rutas del rótulo y del ticket en PDF.',
   })

@@ -9,9 +9,12 @@ import { UpstreamError } from '../../../common/errors/upstream.error';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { ShalomTrackingAuth } from '../shalom-tracking-auth';
 import {
+  DECLARATION_HINT,
   DEFAULT_PRO_ACCOUNT,
   documentType,
+  needsDeclaration,
   SHALOM_DECLARATIONS,
+  type ShalomDeclaration,
   type ShalomPackage,
   type ShalomProAccountDto,
   type ShalomShipmentDto,
@@ -103,6 +106,8 @@ export interface ShalomShipment {
   origin: { code: string; name: string };
   destination: { code: string; name: string };
   recipient: { document: string; alreadyRegistered: boolean };
+  /** Lo declarado en la declaración jurada; null si no se manda (remitente o destinatario con RUC). */
+  declaration: ShalomDeclaration | null;
   /** Rutas para descargar el rótulo y el ticket en PDF (con tu API key). */
   label: string;
   ticket: string;
@@ -208,6 +213,19 @@ function airOrigins(v: unknown): number[] | null {
   return null;
 }
 
+/**
+ * La declaración jurada que va en la guía: la de `dto` si Shalom la pide (entre personas
+ * naturales) y null con RUC de un lado, como el portal, que ahí la deja vacía. Si la pide
+ * y falta, 400 antes de registrar nada: Shalom rechaza la guía sin ella.
+ */
+export function declarationOf(dto: ShalomShipmentDto, senderDocument: string): ShalomDeclaration | null {
+  if (!needsDeclaration(senderDocument, dto.recipient.document)) return null;
+  if (!dto.declaration) {
+    throw new BadRequestException(`Shalom Pro pide la declaración jurada cuando el remitente y el destinatario son personas naturales. Manda ${DECLARATION_HINT}.`);
+  }
+  return dto.declaration;
+}
+
 /** Cuerpo de `/envia_ya/service_order/save`, igual al que arma el formulario "Envía ya" de Shalom Pro. */
 export function buildServiceOrder(i: {
   dto: ShalomShipmentDto;
@@ -218,6 +236,7 @@ export function buildServiceOrder(i: {
   sender: ProSender & { phone: string };
   recipientUuid: string;
   securityCode: string;
+  declaration: ShalomDeclaration | null;
 }): Record<string, unknown> {
   const { dto } = i;
   const custom = dto.package === 'custom';
@@ -249,7 +268,7 @@ export function buildServiceOrder(i: {
     aereo: dto.air ? 1 : 0,
     servicio_cobranza: 0,
     servicio_cobranza_costo: 0,
-    declaracion_jurada: dto.declaration ? SHALOM_DECLARATIONS[dto.declaration] : '',
+    declaracion_jurada: i.declaration ? SHALOM_DECLARATIONS[i.declaration] : '',
   };
 }
 
@@ -575,7 +594,7 @@ export class ShalomProService {
   async createShipment(userId: string, dto: ShalomShipmentDto, limit: number = PRO_ACCOUNTS_LIMIT.base): Promise<ShalomShipment> {
     const account = await this.choose(userId, dto.account, limit);
     const securityCode = dto.securityCode ?? generateSecurityCode();
-    const { saved, origin, destination, recipient } = await this.withSession(account, async (jar) => {
+    const { saved, origin, destination, recipient, declaration } = await this.withSession(account, async (jar) => {
       const { origin, destination } = this.route(await this.terminals(jar), dto);
       const product = this.product(await this.products(sessionKey(account), jar), dto.package);
       const price = await this.tariff(jar, origin, destination, dto);
@@ -585,13 +604,11 @@ export class ShalomProService {
       }
       const senderPhone = dto.senderPhone ?? sender.phone;
       if (!senderPhone) throw new BadRequestException('Tu cuenta de Shalom Pro no tiene celular: mándalo en senderPhone.');
-      if (dto.declaration && sender.documentType === 'RUC') {
-        throw new BadRequestException('La declaración jurada solo es para persona natural, y tu cuenta de Shalom Pro es de empresa.');
-      }
+      const declaration = declarationOf(dto, sender.document);
       const recipient = await this.recipient(jar, dto.recipient);
-      const body = buildServiceOrder({ dto, origin, destination, product, price, sender: { ...sender, phone: senderPhone }, recipientUuid: recipient.uuid, securityCode });
+      const body = buildServiceOrder({ dto, origin, destination, product, price, sender: { ...sender, phone: senderPhone }, recipientUuid: recipient.uuid, securityCode, declaration });
       const saved = await this.client.call(jar, 'POST', '/envia_ya/service_order/save', body);
-      return { saved, origin, destination, recipient };
+      return { saved, origin, destination, recipient, declaration };
     });
 
     const data = pick(saved, (l) => l.ose_id !== undefined || l.guia !== undefined);
@@ -630,6 +647,7 @@ export class ShalomProService {
       origin: { code: str(origin.ter_id), name: terminalName(origin) },
       destination: { code: str(destination.ter_id), name: terminalName(destination) },
       recipient: { document: dto.recipient.document, alreadyRegistered: recipient.existing },
+      declaration,
       label: `/v1/shalom/shipments/${oseId}/label`,
       ticket: `/v1/shalom/shipments/${oseId}/ticket`,
       raw: data,
