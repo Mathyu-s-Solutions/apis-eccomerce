@@ -7,6 +7,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import { maskUrlSecrets } from '../http/mask-url';
 import { logProps } from '../request-log/request-log.props';
 
 /** Normaliza cualquier error a un JSON consistente y lo registra. */
@@ -46,12 +47,12 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
     if (status >= 500) {
       this.logger.error(
-        `${req.method} ${req.url} -> ${status}: ${String(
+        `${req.method} ${maskUrlSecrets(req.url)} -> ${status}: ${String(
           exception instanceof Error ? exception.stack : exception,
         )}`,
       );
     } else {
-      this.logger.warn(`${req.method} ${req.url} -> ${status}`);
+      this.logger.warn(`${req.method} ${maskUrlSecrets(req.url)} -> ${status}`);
     }
 
     // Cuándo reintentar (p. ej. Shalom limitando): el header estándar, además del cuerpo.
@@ -62,7 +63,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       success: false,
       ...payload,
       timestamp: new Date().toISOString(),
-      path: req.url,
+      path: maskUrlSecrets(req.url),
     });
   }
 
