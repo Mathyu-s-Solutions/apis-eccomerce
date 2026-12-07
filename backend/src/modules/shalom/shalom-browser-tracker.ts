@@ -1,11 +1,15 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { Inject, Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
-import { type Browser, type BrowserContext, chromium, type Page } from 'patchright';
+import { type BrowserContext, chromium, type Page } from 'patchright';
 import { UpstreamError } from '../../common/errors/upstream.error';
 import { CONFIG_TOKEN, type AppConfig } from '../../config/configuration';
 import type { ShalomSearch } from './shalom.mapper';
 import { blockUnneeded } from './browser-block';
 import { type ProxyRole, ShalomProxyPool } from './proxy-pool';
+import type { StickyProxy } from './sticky-proxy';
 
 /** Una guía buscada y sus estados (misma forma que ShalomService usa internamente). */
 export interface ShalomLookup {
@@ -24,6 +28,16 @@ const SESSION_TTL_MS = 25 * 60_000;
 const NAV_TIMEOUT_MS = 45_000;
 /** Cuánto se espera la respuesta de buscar tras enviar el formulario. */
 const BUSCAR_WAIT_MS = 30_000;
+/**
+ * Perfil del navegador en disco, para que la caché HTTP sobreviva a los relanzamientos (cada re-login
+ * abre un Chromium nuevo, con otra sesión fija del proxy). Sin esto cada login volvía a bajar ~1.8 MB
+ * de JS de shalom.com.pe y del reCAPTCHA; con la caché, ~0.1 MB (medido el 7-dic-2026). En Cloud Run
+ * /tmp vive en memoria: la caché se limita a DISK_CACHE_BYTES.
+ */
+const PROFILE_DIR = path.join(os.tmpdir(), 'shalom-rastreo-perfil');
+const DISK_CACHE_BYTES = 32 * 1024 * 1024;
+/** Candados que Chromium deja en el perfil si se cerró de golpe. */
+const PROFILE_LOCKS = ['SingletonLock', 'SingletonSocket', 'SingletonCookie'];
 
 /**
  * Rastrea guías de Shalom con un navegador real sigiloso (patchright) que sale por la IP
@@ -37,7 +51,7 @@ const BUSCAR_WAIT_MS = 30_000;
 @Injectable()
 export class ShalomBrowserTracker implements OnModuleDestroy {
   private readonly logger = new Logger(ShalomBrowserTracker.name);
-  private browser?: Browser;
+  /** El navegador (contexto persistente: cerrarlo cierra Chromium). */
   private context?: BrowserContext;
   private page?: Page;
   private loginAt = 0;
@@ -95,7 +109,7 @@ export class ShalomBrowserTracker implements OnModuleDestroy {
   private async doLookup(by: BrowserLookupBy, retried = false): Promise<ShalomLookup | null> {
     // El navegador abierto salió por el principal y el pool ya no lo usa (sin saldo): se cierra antes
     // de buscar, para que session() lo abra por el de respaldo (por el principal se colgaría ~45 s).
-    if (this.browser && this.role === 'primary' && this.proxies.current()?.role !== 'primary') await this.close();
+    if (this.context && this.role === 'primary' && this.proxies.current()?.role !== 'primary') await this.close();
     try {
       return await this.lookupOnce(by);
     } catch (err) {
@@ -207,10 +221,10 @@ export class ShalomBrowserTracker implements OnModuleDestroy {
     // Sesión fija con IP de Perú para todo el navegador, del proxy actual (ver proxy-pool.ts).
     const proxy = (await this.proxies.pick())!;
     this.role = proxy.role;
-    this.browser = await chromium.launch({ headless: true, proxy: { server: proxy.server, username: proxy.username, password: proxy.password } });
-    this.context = await this.browser.newContext({ locale: 'es-PE', timezoneId: 'America/Lima', userAgent: UA });
-    const page = await this.context.newPage();
+    this.context = await this.launch(proxy);
+    const page = this.context.pages()[0] ?? (await this.context.newPage());
     if (!(await blockUnneeded(this.context, page))) this.logger.warn('No se pudo bloquear recursos del navegador (gastará más proxy).');
+    await this.forgetSite(this.context, page);
     let loginStatus: number | undefined;
     const onRes = (r: { url(): string; status(): number }) => {
       if (/pro\/login/.test(r.url())) loginStatus = r.status();
@@ -249,12 +263,53 @@ export class ShalomBrowserTracker implements OnModuleDestroy {
     while (!cond() && Date.now() < end) await page.waitForTimeout(400);
   }
 
+  /**
+   * Abre Chromium con el perfil en disco (PROFILE_DIR) y el proxy dado. Solo este proceso usa el perfil
+   * y close() se espera antes de relanzar, así que los candados que quedaron de un cierre brusco se
+   * borran. Si el perfil no abre (dañado), se crea de nuevo: solo se pierde la caché.
+   */
+  private async launch(proxy: StickyProxy): Promise<BrowserContext> {
+    const opts = {
+      headless: true,
+      proxy: { server: proxy.server, username: proxy.username, password: proxy.password },
+      locale: 'es-PE',
+      timezoneId: 'America/Lima',
+      userAgent: UA,
+      args: [`--disk-cache-size=${DISK_CACHE_BYTES}`],
+    };
+    for (const lock of PROFILE_LOCKS) fs.rmSync(path.join(PROFILE_DIR, lock), { force: true });
+    try {
+      return await chromium.launchPersistentContext(PROFILE_DIR, opts);
+    } catch (err) {
+      this.logger.warn(`No se pudo abrir el perfil del navegador de rastreo, se crea de nuevo: ${String(err)}`);
+      fs.rmSync(PROFILE_DIR, { recursive: true, force: true });
+      return chromium.launchPersistentContext(PROFILE_DIR, opts);
+    }
+  }
+
+  /**
+   * Entra como en un perfil nuevo: borra las cookies y lo que shalom.com.pe guardó (localStorage,
+   * IndexedDB, service workers) del login anterior. La caché HTTP (JS, CSS) se queda. No lanza.
+   */
+  private async forgetSite(context: BrowserContext, page: Page): Promise<void> {
+    try {
+      await context.clearCookies();
+      const cdp = await context.newCDPSession(page);
+      await cdp.send('Storage.clearDataForOrigin', {
+        origin: WEB,
+        storageTypes: 'local_storage,session_storage,indexeddb,websql,service_workers,cache_storage',
+      });
+      await cdp.detach().catch(() => undefined);
+    } catch (err) {
+      this.logger.warn(`No se pudo limpiar el perfil del navegador antes del login: ${String(err)}`);
+    }
+  }
+
   private async close(): Promise<void> {
-    const browser = this.browser;
+    const context = this.context;
     this.page = undefined;
     this.context = undefined;
-    this.browser = undefined;
     this.loginAt = 0;
-    if (browser) await browser.close().catch(() => undefined);
+    if (context) await context.close().catch(() => undefined);
   }
 }

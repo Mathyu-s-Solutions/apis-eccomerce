@@ -14,6 +14,9 @@ export const BLOCKED_URLS = [
   '*googletagmanager.com*', '*google-analytics.com*', '*doubleclick.net*', '*metricool.com*', '*botmaker.com*',
   // La lista de agencias (2.7 MB) que shalom.com.pe pide al cargar; el login y el rastreo no la usan.
   '*/api/v1/web/agencias/listar*',
+  // SDKs de pago que shalom.com.pe carga en todas las páginas: Izipay no se cachea y eran 24 de los 54 KB
+  // de cada búsqueda (medido el 7-dic-2026); Openpay, 31 KB en frío.
+  '*izipay.pe*', '*openpay.pe*',
 ];
 
 /** Bloquea BLOCKED_URLS en la página. `false` si CDP falló (se sigue igual, solo gasta más). */
