@@ -65,8 +65,10 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   if (listed.length) pages.push({ path: guidePath(), priority: 0.7, changeFrequency: 'weekly', lastModified: listed[0].updated });
   for (const g of guides) pages.push({ path: guidePath(g), priority: 0.7, changeFrequency: 'monthly', lastModified: g.updated });
 
+  // La portada va con la barra final ("https://olva…/"), como Google la registra: sin ella,
+  // Search Console decía "No se detectaron sitemaps de referencia" para la portada.
   return pages.map((p) => ({
-    url: `${origin}${p.path === '/' ? '' : p.path}`,
+    url: `${origin}${p.path}`,
     priority: p.priority,
     changeFrequency: p.changeFrequency,
     ...(p.lastModified ? { lastModified: p.lastModified } : {}),
