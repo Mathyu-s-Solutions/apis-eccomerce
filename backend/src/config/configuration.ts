@@ -51,6 +51,7 @@ export interface AppConfig {
     secretsKey?: string;
     timeoutMs: number;
     padronUrl?: string;
+    reniecUrl?: string;
   };
   shalom: {
     webBase: string;
@@ -132,6 +133,7 @@ export function buildConfig(env: Env): AppConfig {
       secretsKey: env.SUNAT_SECRETS_KEY,
       timeoutMs: env.SUNAT_TIMEOUT_MS,
       padronUrl: env.PADRON_URL,
+      reniecUrl: env.RENIEC_URL,
     },
     shalom: {
       webBase: env.SHALOM_WEB_BASE,

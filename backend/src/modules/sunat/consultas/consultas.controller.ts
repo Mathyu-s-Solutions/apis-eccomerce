@@ -23,6 +23,7 @@ import {
 import { isValidDni, isValidRuc } from '../core/ruc';
 import { ExchangeRateService } from './exchange-rate.service';
 import { PadronService } from './padron.service';
+import { ReniecService } from './reniec.service';
 
 /** Las consultas van incluidas en los planes de pago; en el plan gratis cuentan contra su cuota. */
 export const lookupCost: CostFn = (req) => {
@@ -39,6 +40,7 @@ export const lookupCost: CostFn = (req) => {
 export class ConsultasController {
   constructor(
     private readonly padron: PadronService,
+    private readonly reniec: ReniecService,
     private readonly exchange: ExchangeRateService,
   ) {}
 
@@ -58,17 +60,40 @@ export class ConsultasController {
   @Get('dni/:dni')
   @Cost(lookupCost)
   @ApiOperation({
-    summary: 'Consulta DNI: nombre de la persona si tiene RUC',
-    description: 'Busca en el padrón de SUNAT el RUC de persona natural de ese DNI (10 + DNI + dígito verificador). Quien nunca tuvo RUC no figura: no es una consulta a RENIEC.',
+    summary: 'Consulta DNI: nombre, y RUC si la persona está registrada en SUNAT',
+    description:
+      'Si el servidor tiene el índice RENIEC activo (`RENIEC_URL`), devuelve el nombre de cualquier persona con DNI peruano. ' +
+      'Cuando además tiene RUC en SUNAT, se incluye el estado y la condición. ' +
+      'Sin el índice RENIEC, solo figuran las personas con RUC (comportamiento anterior).',
   })
   async dni(@Param('dni') dni: string) {
     if (!isValidDni(dni)) throw new BadRequestException('El DNI debe tener 8 dígitos.');
-    const found = await this.padron.dni(dni);
-    if (!found) throw new NotFoundException(`No hay un contribuyente con el DNI ${dni} en el padrón de SUNAT (solo figuran las personas con RUC).`);
+
+    if (!this.reniec.isConfigured()) {
+      // Comportamiento anterior: solo el padrón de SUNAT.
+      const found = await this.padron.dni(dni);
+      if (!found) throw new NotFoundException(`No hay un contribuyente con el DNI ${dni} en el padrón de SUNAT (solo figuran las personas con RUC).`);
+      return { success: true, message: 'Datos procesados correctamente', payload: { dni, nombre_completo: found.razon_social, ruc: found.ruc, estado: found.estado, condicion: found.condicion } };
+    }
+
+    // Con RENIEC activo: consulta ambas fuentes en paralelo.
+    const [sunat, reniec] = await Promise.all([
+      this.padron.dni(dni).catch(() => null),
+      this.reniec.lookup(dni),
+    ]);
+
+    if (!sunat && !reniec) throw new NotFoundException(`No hay una persona con el DNI ${dni} en el registro de RENIEC.`);
+
     return {
       success: true,
       message: 'Datos procesados correctamente',
-      payload: { dni, nombre_completo: found.razon_social, ruc: found.ruc, estado: found.estado, condicion: found.condicion },
+      payload: {
+        dni,
+        nombre_completo: reniec?.nombre ?? sunat?.razon_social ?? '',
+        ruc: sunat?.ruc ?? null,
+        estado: sunat?.estado ?? null,
+        condicion: sunat?.condicion ?? null,
+      },
     };
   }
 

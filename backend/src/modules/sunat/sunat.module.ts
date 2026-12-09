@@ -9,6 +9,7 @@ import { SireService } from './consultas/sire.service';
 import { ValidityService } from './consultas/validity.service';
 import { ExchangeRateService } from './consultas/exchange-rate.service';
 import { PadronService } from './consultas/padron.service';
+import { ReniecService } from './consultas/reniec.service';
 import { DocumentsService } from './documents.service';
 import { FilesController } from './files.controller';
 import { PdfService } from './pdf/pdf.service';
@@ -28,6 +29,7 @@ import { SunatRestClient } from './transport/sunat-rest';
     DocumentsService,
     PdfService,
     PadronService,
+    ReniecService,
     ExchangeRateService,
     ValidityService,
     SireService,

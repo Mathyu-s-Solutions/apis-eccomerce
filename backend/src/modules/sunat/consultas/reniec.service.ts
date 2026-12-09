@@ -1,0 +1,30 @@
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { CONFIG_TOKEN, type AppConfig } from '../../../config/configuration';
+import { blobSourceFrom } from './blob-source';
+import { type ReniecRecord, ReniecReader } from './reniec.reader';
+
+@Injectable()
+export class ReniecService {
+  private readonly logger = new Logger(ReniecService.name);
+  private readonly reader?: ReniecReader;
+
+  constructor(@Inject(CONFIG_TOKEN) config: AppConfig) {
+    const url = config.sunat.reniecUrl;
+    if (url) this.reader = new ReniecReader(blobSourceFrom(url));
+    else this.logger.log('Sin RENIEC_URL: las consultas de DNI usarán solo el padrón de SUNAT.');
+  }
+
+  isConfigured(): boolean {
+    return !!this.reader;
+  }
+
+  async lookup(dni: string): Promise<ReniecRecord | null> {
+    if (!this.reader) return null;
+    try {
+      return await this.reader.find(dni);
+    } catch (e) {
+      this.logger.error(`No se pudo leer el índice RENIEC: ${String(e)}`);
+      return null;
+    }
+  }
+}
