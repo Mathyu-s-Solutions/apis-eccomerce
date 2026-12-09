@@ -74,11 +74,12 @@ plantillas están en [`src/lib/email-templates.ts`](src/lib/email-templates.ts).
 | Tu plan vence pronto | Cliente | 3 días antes, si no tiene un pago por validar. |
 | Tu plan venció | Cliente | El día siguiente; si ya pagó, le dice que lo estamos validando. |
 | ¿Cómo te va? (feedback) | Cliente de pago | Una sola vez, 7 días después de su primer pago aprobado, si sigue con un plan de pago vigente (no a admins). |
+| ¿Pudiste probar? (feedback + precios) | Cliente en prueba | Una sola vez, 3 días después de registrarse, si nunca pagó ni tiene un plan de pago: qué lo frenó y los planes más usados, con botón a "Ver planes" (no a admins). |
 
-Los tres últimos los manda el cron diario de Vercel (`vercel.json`, 8:00 de Lima)
+Los cuatro últimos los manda el cron diario de Vercel (`vercel.json`, 8:00 de Lima)
 en `/api/cron/plan-expiry`: un correo por cliente (un pack va junto). Cada aviso
 queda en `sent_emails` para no repetirlo, y si Resend falla se reintenta al día
-siguiente. El de feedback sale a lo más a 20 clientes por día ([`src/lib/feedback.ts`](src/lib/feedback.ts)).
+siguiente. Cada feedback sale a lo más a 20 clientes por día ([`src/lib/feedback.ts`](src/lib/feedback.ts)).
 Las respuestas de los clientes llegan a `CONTACT_EMAIL`, y todos los correos a clientes
 cierran con el WhatsApp de soporte. Los avisos de cuota, webhook caído y certificado de SUNAT salen del
 worker del backend (ver su README).

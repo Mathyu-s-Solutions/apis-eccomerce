@@ -8,7 +8,8 @@ export const maxDuration = 60;
 /**
  * Cron diario de Vercel (vercel.json): avisa por correo a quien se le vence un
  * plan en 3 días y a quien ya se le venció, y pide feedback a los clientes de pago
- * una semana después de su primer pago (lib/feedback.ts). Vercel manda
+ * (una semana después de su primer pago) y a los de prueba (3 días después de
+ * registrarse, con los precios para que compren; lib/feedback.ts). Vercel manda
  * `Authorization: Bearer $CRON_SECRET`; sin la variable, la ruta no existe.
  */
 export async function GET(request: Request) {

@@ -1,10 +1,10 @@
 import 'server-only';
 import type { Prisma } from '@prisma/client';
 import { emailLayout, escapeHtml, limaDate, panelUrl } from './email';
-import { freePlan, getPlan, groupByBundle, paymentMethodLabel, PRODUCT_NAME, PRODUCTS } from './plans';
+import { BUNDLES, freePlan, getPlan, groupByBundle, paymentMethodLabel, PLANS, PRODUCT_NAME, PRODUCTS, type Product } from './plans';
 import { paymentLabel } from './subscriptions';
 import { billingPath } from './urls';
-import { HUB } from './brands';
+import { BRANDS, HUB } from './brands';
 import { formatPhone, SUPPORT_WHATSAPP, supportWhatsappHref } from './whatsapp';
 
 /** Contenido de los correos automáticos. El envío está en email.ts. */
@@ -165,7 +165,7 @@ export function feedbackEmail({ name, email, plans }: { name: string | null; ema
     subject: `¿Cómo te va con ${HUB.name}?`,
     html: emailLayout({
       title: '¿Cómo te va con tus APIs?',
-      body: `<p style="margin:0 0 12px">Hola${name ? ` ${escapeHtml(name)}` : ''},</p>
+      body: `<p style="margin:0 0 12px">${hello(name)},</p>
         <p style="margin:0 0 12px">Gracias por confiar en nosotros con ${plans.length > 1 ? 'tus planes' : 'tu plan'} <b>${escapeHtml(plan)}</b>. Ya llevas un tiempo usando la API y nos gustaría saber cómo te va:</p>
         <ul style="margin:0 0 12px;padding-left:20px">
           ${ask('¿Para qué la estás usando (tu tienda, un sistema propio, n8n…)?')}
@@ -177,6 +177,61 @@ export function feedbackEmail({ name, email, plans }: { name: string | null; ema
       action: { label: 'Escribir por WhatsApp', href: supportWhatsappHref(`Hola, soy ${email} (${HUB.name}). Sobre ${plans.length > 1 ? 'mis planes' : 'mi plan'} ${plan}: `) },
     }),
   };
+}
+
+/**
+ * Al cliente en prueba (nunca pagó), una sola vez, unos días después de registrarse:
+ * cómo le fue, qué lo frenó, y los precios para que pase a un plan de pago. El
+ * comienzo depende de cuánto avanzó (sin key, key sin usar, o ya consultó).
+ */
+export function trialFeedbackEmail({ name, keys, usage }: {
+  name: string | null;
+  /** Cuántas API keys creó. */
+  keys: number;
+  /** Consultas de prueba que hizo, por API (solo las que usó). */
+  usage: { product: Product; used: number }[];
+}): EmailContent {
+  const used = usage.reduce((sum, u) => sum + u.used, 0);
+  const progress = used > 0
+    ? `Ya hiciste ${used} ${used === 1 ? 'consulta' : 'consultas'} de prueba con ${escapeHtml(joinEs(usage.map((u) => BRANDS[u.product].name)))}.`
+    : keys > 0
+      ? 'Ya creaste tu API key, pero todavía no la has usado.'
+      : 'Todavía no creas tu primera API key, así que imaginamos que algo quedó pendiente.';
+  const ask = (q: string) => `<li style="margin:0 0 6px">${q}</li>`;
+
+  // Los precios salen de los planes: el destacado de cada API y los packs de planes Básico.
+  const offer = (label: string, pricedPen: number, detail: string) =>
+    `<li style="margin:0 0 6px"><b>${escapeHtml(label)}</b>: S/ ${pricedPen} al mes · ${escapeHtml(detail)}</li>`;
+  const plans = PRODUCTS.flatMap((p) => {
+    const plan = PLANS[p].find((x) => x.highlight);
+    return plan ? [offer(`${PRODUCT_NAME[p]} ${plan.name}`, plan.pricedPen, plan.features[0])] : [];
+  });
+  const packs = BUNDLES.filter((b) => b.items.every((i) => i.plan === 'basico')).map((b) => offer(b.name, b.pricedPen, b.description));
+
+  return {
+    subject: `¿Pudiste probar ${HUB.name}?`,
+    html: emailLayout({
+      title: '¿Cómo te fue con la prueba?',
+      body: `<p style="margin:0 0 12px">${hello(name)},</p>
+        <p style="margin:0 0 12px">Hace unos días creaste tu cuenta en ${escapeHtml(HUB.name)}. ${progress} Queremos que la API te sirva de verdad, así que nos ayudaría mucho que nos cuentes:</p>
+        <ul style="margin:0 0 12px;padding-left:20px">
+          ${ask('¿Qué querías integrar (tu tienda, un sistema propio, n8n…)?')}
+          ${ask('¿Algo te frenó o no funcionó como esperabas?')}
+          ${ask('¿Qué te falta para usarla en tu negocio?')}
+        </ul>
+        <p style="margin:0 0 20px">Basta con responder este correo. Y si quieres, escríbenos por WhatsApp al <b>${formatPhone(SUPPORT_WHATSAPP)}</b> y te ayudamos ${used > 0 ? 'con tu integración' : 'a hacer tu primera consulta'}.</p>
+        <p style="margin:0 0 8px"><b>Cuando quieras pasar a producción</b>, estos son los planes más usados:</p>
+        <ul style="margin:0 0 12px;padding-left:20px">${plans.join('')}${packs.join('')}</ul>
+        <p style="margin:0">Son mensuales y se pagan con Yape o Plin desde tu panel, sin tarjeta.</p>`,
+      action: { label: 'Ver planes', href: panelUrl('/dashboard/billing') },
+    }),
+  };
+}
+
+/** "Hola Luis" (solo el primer nombre, ya escapado). */
+function hello(name: string | null): string {
+  const first = name?.trim().split(/\s+/)[0];
+  return first ? `Hola ${escapeHtml(first)}` : 'Hola';
 }
 
 /** "a, b y c" */
