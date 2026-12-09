@@ -102,9 +102,13 @@ export const envSchema = z.object({
   // gs://bucket/prefijo en producción, o una carpeta local. Sin ella no hay consulta RUC/DNI.
   PADRON_URL: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
   // Índice del padrón RENIEC (lo genera scripts/reniec-build.mjs):
-  // gs://bucket/prefijo en producción. Con él, /sunat/dni/:dni devuelve el nombre de cualquier
-  // persona con DNI, no solo quienes tienen RUC en SUNAT.
+  // r2://bucket/prefijo (Cloudflare R2) o gs://bucket/prefijo. Con él, /sunat/dni/:dni devuelve
+  // el nombre de cualquier persona con DNI, no solo quienes tienen RUC en SUNAT.
   RENIEC_URL: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
+  // Credenciales de Cloudflare R2 (necesarias cuando alguna URL comienza con r2://).
+  R2_ACCOUNT_ID: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
+  R2_ACCESS_KEY_ID: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
+  R2_SECRET_KEY: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
   // Secreto con el que el portal (frontend/) llama a /v1/internal/portal/*. Sin él, esas rutas no existen.
   PORTAL_API_SECRET: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(24).optional()),
 

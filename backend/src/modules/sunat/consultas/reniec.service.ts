@@ -10,7 +10,11 @@ export class ReniecService {
 
   constructor(@Inject(CONFIG_TOKEN) config: AppConfig) {
     const url = config.sunat.reniecUrl;
-    if (url) this.reader = new ReniecReader(blobSourceFrom(url));
+    if (url) this.reader = new ReniecReader(blobSourceFrom(url, {
+      r2AccountId: config.r2?.accountId,
+      r2AccessKeyId: config.r2?.accessKeyId,
+      r2SecretKey: config.r2?.secretKey,
+    }));
     else this.logger.log('Sin RENIEC_URL: las consultas de DNI usarán solo el padrón de SUNAT.');
   }
 

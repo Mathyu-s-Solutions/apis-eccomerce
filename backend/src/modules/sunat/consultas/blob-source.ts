@@ -1,3 +1,4 @@
+import { createHash, createHmac } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
@@ -63,8 +64,68 @@ export class GcsBlobSource implements BlobSource {
   }
 }
 
-/** `gs://bucket/prefijo` o una ruta local (también `file:///ruta`). */
-export function blobSourceFrom(url: string, opts: { timeoutMs?: number; token?: string } = {}): BlobSource {
+/**
+ * Cloudflare R2 con la API S3-compatible (AWS Signature V4).
+ * Region siempre es "auto" según la documentación de R2.
+ */
+export class R2BlobSource implements BlobSource {
+  constructor(
+    private readonly accountId: string,
+    private readonly bucket: string,
+    private readonly prefix: string,
+    private readonly accessKeyId: string,
+    private readonly secretKey: string,
+    private readonly timeoutMs = 15_000,
+  ) {}
+
+  async read(name: string, range?: { start: number; end: number }): Promise<Buffer> {
+    const key = this.prefix ? `${this.prefix}/${name}` : name;
+    const url = `https://${this.accountId}.r2.cloudflarestorage.com/${this.bucket}/${key}`;
+    const res = await fetch(url, {
+      headers: this.sign('GET', url, range ? `bytes=${range.start}-${range.end}` : undefined),
+      signal: AbortSignal.timeout(this.timeoutMs),
+    });
+    if (!res.ok) throw new Error(`R2 respondió HTTP ${res.status} al leer ${name}`);
+    return Buffer.from(await res.arrayBuffer());
+  }
+
+  private sign(method: string, url: string, range?: string): Record<string, string> {
+    const now = new Date();
+    const dateStamp = now.toISOString().slice(0, 10).replace(/-/g, '');
+    const amzDate = now.toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+    const bodyHash = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+
+    const h: Record<string, string> = {
+      host: new URL(url).host,
+      'x-amz-content-sha256': bodyHash,
+      'x-amz-date': amzDate,
+    };
+    if (range) h['range'] = range;
+
+    const sortedKeys = Object.keys(h).sort();
+    const canonicalHeaders = sortedKeys.map((k) => `${k}:${h[k]}\n`).join('');
+    const signedHeaders = sortedKeys.join(';');
+    const canonicalRequest = [method, new URL(url).pathname, '', canonicalHeaders, signedHeaders, bodyHash].join('\n');
+
+    const credentialScope = `${dateStamp}/auto/s3/aws4_request`;
+    const stringToSign = ['AWS4-HMAC-SHA256', amzDate, credentialScope, createHash('sha256').update(canonicalRequest).digest('hex')].join('\n');
+
+    const hmac = (key: Buffer | string, data: string): Buffer => createHmac('sha256', key).update(data).digest();
+    const signingKey = hmac(hmac(hmac(hmac(`AWS4${this.secretKey}`, dateStamp), 'auto'), 's3'), 'aws4_request');
+    const signature = createHmac('sha256', signingKey).update(stringToSign).digest('hex');
+
+    return { ...h, authorization: `AWS4-HMAC-SHA256 Credential=${this.accessKeyId}/${credentialScope},SignedHeaders=${signedHeaders},Signature=${signature}` };
+  }
+}
+
+/** `gs://bucket/prefijo`, `r2://bucket/prefijo` o una ruta local (también `file:///ruta`). */
+export function blobSourceFrom(
+  url: string,
+  opts: { timeoutMs?: number; token?: string; r2AccountId?: string; r2AccessKeyId?: string; r2SecretKey?: string } = {},
+): BlobSource {
+  const r2 = /^r2:\/\/([^/]+)\/?(.*)$/.exec(url);
+  if (r2 && opts.r2AccountId && opts.r2AccessKeyId && opts.r2SecretKey)
+    return new R2BlobSource(opts.r2AccountId, r2[1], r2[2].replace(/\/+$/, ''), opts.r2AccessKeyId, opts.r2SecretKey, opts.timeoutMs);
   const gs = /^gs:\/\/([^/]+)\/?(.*)$/.exec(url);
   if (gs) return new GcsBlobSource(gs[1], gs[2].replace(/\/+$/, ''), opts.timeoutMs, opts.token);
   return new FileBlobSource(url.replace(/^file:\/\//, ''));

@@ -53,6 +53,11 @@ export interface AppConfig {
     padronUrl?: string;
     reniecUrl?: string;
   };
+  r2?: {
+    accountId: string;
+    accessKeyId: string;
+    secretKey: string;
+  };
   shalom: {
     webBase: string;
     proBase: string;
@@ -135,6 +140,9 @@ export function buildConfig(env: Env): AppConfig {
       padronUrl: env.PADRON_URL,
       reniecUrl: env.RENIEC_URL,
     },
+    r2: env.R2_ACCOUNT_ID && env.R2_ACCESS_KEY_ID && env.R2_SECRET_KEY
+      ? { accountId: env.R2_ACCOUNT_ID, accessKeyId: env.R2_ACCESS_KEY_ID, secretKey: env.R2_SECRET_KEY }
+      : undefined,
     shalom: {
       webBase: env.SHALOM_WEB_BASE,
       proBase: env.SHALOM_PRO_BASE,
