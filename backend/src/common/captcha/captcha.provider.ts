@@ -1,4 +1,4 @@
-import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
+import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
 
 /**
  * Resuelve un token de reCAPTCHA (v3 o Enterprise) para una `action` de Shalom u Olva.
@@ -23,20 +23,23 @@ export const CAPTCHA_PROVIDER = Symbol('CAPTCHA_PROVIDER');
 
 /**
  * Proveedor por defecto: no resuelve captcha. Las operaciones que lo requieren
- * (rastreo y tarifas de Shalom, login de Shalom Pro, registro de Olva) devuelven 501 hasta
- * configurar un proveedor real.
+ * (rastreo y tarifas de Shalom, login de Shalom Pro, registro de Olva) devuelven 503 hasta
+ * configurar un proveedor real. El mensaje lo lee el cliente de la API: la variable a
+ * configurar solo va al log.
  */
 @Injectable()
 export class NoneCaptchaProvider extends CaptchaProvider {
-  getToken(action: string, _site?: CaptchaSite): Promise<string> {
+  private readonly logger = new Logger(NoneCaptchaProvider.name);
+
+  getToken(action: string, site: CaptchaSite = 'web'): Promise<string> {
+    this.logger.warn(`Se pidió un reCAPTCHA (${site}, action="${action}") con SHALOM_CAPTCHA_PROVIDER=none`);
     throw new HttpException(
       {
-        statusCode: HttpStatus.NOT_IMPLEMENTED,
+        statusCode: HttpStatus.SERVICE_UNAVAILABLE,
         error: 'Captcha Not Configured',
-        message: `Esta operación requiere resolver reCAPTCHA (action="${action}"). ` +
-          'Configura SHALOM_CAPTCHA_PROVIDER con un proveedor real.',
+        message: `Esta operación no está disponible por ahora: ${site === 'olva' ? 'Olva' : 'Shalom'} pide resolver un reCAPTCHA que la API no resuelve en este momento.`,
       },
-      HttpStatus.NOT_IMPLEMENTED,
+      HttpStatus.SERVICE_UNAVAILABLE,
     );
   }
 }

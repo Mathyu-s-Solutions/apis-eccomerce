@@ -208,7 +208,8 @@ export class ShalomController {
   @ApiOperation({
     summary: 'Cotiza un envío de Shalom entre dos agencias (terrestre o aéreo)',
     description:
-      'origin y destination son el `code` de GET /agencies. Devuelve el mínimo por carga, el precio por tamaño de caja (sobre, XXS a L) y el tiempo de llegada. `homeDelivery: true` suma el recargo por entregar a domicilio.',
+      'origin y destination son el `code` de GET /agencies. Devuelve el mínimo por carga, el precio por tamaño de caja (sobre, XXS a L) y el tiempo de llegada. `homeDelivery: true` suma el recargo por entregar a domicilio. ' +
+      'Usa la tarifa pública de shalom.com.pe, que pide un reCAPTCHA: mientras no se pueda resolver responde 503 (`detail.reason: public_quote_unavailable`). Con tu cuenta de Shalom Pro conectada, cotiza con POST /shipments/quote.',
   })
   @ApiQuery(RAW_QUERY)
   @ApiBody({

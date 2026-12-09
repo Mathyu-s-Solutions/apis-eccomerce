@@ -194,7 +194,7 @@ export class ShalomProController {
       'Calcula el flete como el formulario "Envía ya" de pro.shalom.pe, con los mismos campos de POST /shipments para la ruta y el bulto: ' +
       '`origin`, `destination`, `air`, `package` y, con `package: "custom"` (otra medida), `weightKg` (hasta 500 kg) y las medidas en cm, hasta 150 por lado (`lengthCm`, `widthCm`, `heightCm`). ' +
       'Con varias cuentas conectadas, `account` dice con cuál. Devuelve `price`: el flete de un bulto, en soles. ' +
-      'Para los tamaños de caja también sirve POST /quote, que no necesita cuenta de Shalom Pro.',
+      'Es la cotización que funciona hoy: POST /quote (sin cuenta de Shalom Pro) depende de un reCAPTCHA de la web de Shalom y puede responder 503.',
   })
   @ApiBody({
     schema: {

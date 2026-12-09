@@ -6,7 +6,7 @@ import { UpstreamError } from '../src/common/errors/upstream.error';
 import { guideKey, ShalomGuideCache } from '../src/modules/shalom/shalom-guide-cache';
 import { ShalomService } from '../src/modules/shalom/shalom.service';
 import type { ShalomWebClient } from '../src/modules/shalom/shalom-web.client';
-import type { CaptchaProvider } from '../src/common/captcha/captcha.provider';
+import { type CaptchaProvider, NoneCaptchaProvider } from '../src/common/captcha/captcha.provider';
 
 /** Guías que Shalom tiene: guía + clave → ose_id. */
 const ORDERS = [
@@ -214,6 +214,35 @@ describe('cotización de Shalom', () => {
     expect(captchas()).toBe(1);
     expect(calls['tarifa/mostrar']).toBe(1);
     expect(q.homeDelivery).toEqual([{ size: 'PAQUETE S', price: 5 }, { size: 'DE 5.1 KG HASTA 10 KG', price: 10 }]);
+  });
+
+  it('sin proveedor de captcha, la cotización pública responde 503 y dice que use la de Shalom Pro', async () => {
+    const { web, calls } = fakeShalom();
+    const config = { shalom: { captcha: { poolSize: 2 } } } as unknown as AppConfig;
+    const service = new ShalomService(web, new NoneCaptchaProvider(), config, new ShalomGuideCache({ enabled: false } as unknown as PrismaService));
+    const err = await service.quote({ origin: '220', destination: '7' }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(UpstreamError);
+    expect((err as UpstreamError).getStatus()).toBe(503);
+    expect((err as UpstreamError).message).toMatch(/POST \/v1\/shalom\/shipments\/quote/);
+    expect((err as UpstreamError).message).not.toMatch(/SHALOM_CAPTCHA_PROVIDER/);
+    expect(calls['tarifa/mostrar']).toBeUndefined();
+    // Una agencia que no existe sigue siendo 400.
+    await expect(service.quote({ origin: '999', destination: '7' })).rejects.toThrow(/origen 999/);
+  });
+
+  it('si Shalom devuelve la lista de agencias vacía es 502, no "no existe la agencia"; y no se guarda', async () => {
+    const { service, web, calls } = fakeShalom();
+    const real = web.post.bind(web);
+    let empty = true;
+    (web as unknown as { post: typeof web.post }).post = (async (route: string, body: Record<string, unknown>) =>
+      route === 'agencias/listar' && empty ? { data: [] } : real(route, body)) as typeof web.post;
+    const err = await service.quote({ origin: '220', destination: '7' }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(UpstreamError);
+    expect((err as UpstreamError).getStatus()).toBe(502);
+    await expect(service.agencies()).rejects.toThrow(/lista de agencias/);
+    empty = false;
+    expect(await service.quote({ origin: '220', destination: '7' })).toMatchObject({ origin: { code: '220' } });
+    expect(calls['agencias/listar']).toBe(1);
   });
 
   it('valida las agencias antes de gastar un captcha', async () => {

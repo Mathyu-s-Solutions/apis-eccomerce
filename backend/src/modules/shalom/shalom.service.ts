@@ -16,7 +16,7 @@ import { ShalomBrowserTracker } from './shalom-browser-tracker';
 import { ShalomProxyPool } from './proxy-pool';
 import { ShalomTrackingAuth } from './shalom-tracking-auth';
 import { guideKey, type GuideState, ShalomGuideCache } from './shalom-guide-cache';
-import { CAPTCHA_PROVIDER, type CaptchaProvider } from '../../common/captcha/captcha.provider';
+import { CAPTCHA_PROVIDER, type CaptchaProvider, NoneCaptchaProvider } from '../../common/captcha/captcha.provider';
 import { mapShalomAgency, mapShalomStatus, type ShalomSearch } from './shalom.mapper';
 import { ShalomProService } from './pro/shalom-pro.service';
 
@@ -126,16 +126,17 @@ export class ShalomService implements CourierAdapter {
     @Optional() private readonly proxies?: ShalomProxyPool,
   ) {}
 
-  /** Todas las agencias (sin captcha, con caché de 6 h). */
+  /**
+   * Todas las agencias (sin captcha, con caché de 6 h). Una lista vacía es Shalom fallando, no
+   * "sin agencias": se responde 502, no un 400 de "no existe la agencia" ni una lista vacía.
+   */
   allAgencies(): Promise<Agency[]> {
-    return this.agenciesCache.get(
-      'all',
-      async () => {
-        const res = await this.web.post<{ data: Array<Record<string, any>> }>('agencias/listar', {});
-        return (res?.data ?? []).map(mapShalomAgency);
-      },
-      (l) => l.length > 0,
-    );
+    return this.agenciesCache.get('all', async () => {
+      const res = await this.web.post<{ data: Array<Record<string, any>> }>('agencias/listar', {});
+      const list = (res?.data ?? []).map(mapShalomAgency);
+      if (!list.length) throw new UpstreamError('shalom', 'Shalom no devolvió su lista de agencias: reintenta en unos segundos.', { status: 502 });
+      return list;
+    });
   }
 
   async agencies(filter: { q?: string; department?: string; province?: string; district?: string } = {}): Promise<Agency[]> {
@@ -542,7 +543,17 @@ export class ShalomService implements CourierAdapter {
     if (input.air && !destination.airService) throw new BadRequestException(`La agencia ${destination.name} no recibe envíos aéreos.`);
 
     const air = !!input.air;
-    const data = await this.quoteCache.get(`${origin.code}:${destination.code}:${air}`, async () => {
+    const key = `${origin.code}:${destination.code}:${air}`;
+    // La tarifa pública pide un reCAPTCHA de shalom.com.pe: sin proveedor, que el cliente sepa qué usar.
+    if (this.captcha instanceof NoneCaptchaProvider && !this.quoteCache.peek(key)) {
+      throw new UpstreamError(
+        'shalom',
+        'La cotización pública de Shalom no está disponible por ahora (su web pide un reCAPTCHA). ' +
+          'Cotiza con tu cuenta de Shalom Pro: POST /v1/shalom/shipments/quote, con los mismos origin, destination y air, más el package (conéctala antes con PUT /v1/shalom/pro/account).',
+        { status: 503, detail: { reason: 'public_quote_unavailable', alternative: 'POST /v1/shalom/shipments/quote' } },
+      );
+    }
+    const data = await this.quoteCache.get(key, async () => {
       const res = await this.web.post<{ data?: Record<string, any> }>('tarifa/mostrar', {
         origin: Number(origin.code),
         // Shalom marca el destino aéreo con un 0 delante.
