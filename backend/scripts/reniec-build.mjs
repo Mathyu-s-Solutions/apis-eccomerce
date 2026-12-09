@@ -17,8 +17,8 @@ import zlib from 'node:zlib';
 
 const BLOCK_ROWS = 512;
 const INDEX_ENTRY = 20;
-// Capacidad por cubo: ~3.7M filas / 10 dígitos + margen
-const BUCKET_CAP = 6_000_000;
+// Capacidad por cubo: máximo teórico 10M (00000000-09999999 por dígito) + margen
+const BUCKET_CAP = 11_000_000;
 
 const [input, outDir] = process.argv.slice(2);
 if (!input || !outDir) {
