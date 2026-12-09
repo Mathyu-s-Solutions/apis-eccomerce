@@ -6,6 +6,7 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from './db';
 import { getCurrentUser, isAdminEmail, type CurrentUser } from './current-user';
 import { currentPeriod } from './period';
+import { getClientDaily, REQUEST_LOG_DAYS, type DailyUsage } from './daily-usage';
 import {
   freePlan,
   getPlan,
@@ -48,7 +49,7 @@ export function isUniqueViolation(err: unknown): boolean {
  * de /admin no protege las páginas (se renderizan en paralelo y su resultado
  * viajaría igual en el payload RSC), así que el chequeo va junto a los datos.
  */
-async function assertAdmin(): Promise<void> {
+export async function assertAdmin(): Promise<void> {
   const user = await getCurrentUser();
   if (!user) redirect('/login');
   if (!user.isAdmin) redirect('/dashboard');
@@ -175,11 +176,19 @@ function clientRow(u: ClientRecord, now: Date): ClientRow {
   };
 }
 
+/**
+ * Todos los clientes, de más nuevo a más antiguo, sin chequear el admin: para lo que se
+ * cachea (lib/admin-usage.ts), donde no se puede leer la sesión. Quien lo llame ya lo chequeó.
+ */
+export async function loadClients(now = new Date()): Promise<ClientRow[]> {
+  const users = await prisma.user.findMany({ orderBy: { createdAt: 'desc' }, take: 2000, select: clientSelect(now) });
+  return users.map((u) => clientRow(u, now));
+}
+
 /** Todos los clientes, de más nuevo a más antiguo. */
 export async function listClients(now = new Date()): Promise<ClientRow[]> {
   await assertAdmin();
-  const users = await prisma.user.findMany({ orderBy: { createdAt: 'desc' }, take: 2000, select: clientSelect(now) });
-  return users.map((u) => clientRow(u, now));
+  return loadClients(now);
 }
 
 export interface ClientKey {
@@ -237,7 +246,7 @@ export const getClient = cache(async (id: string): Promise<ClientDetail | null> 
 // ---------- Requests a la API (api_requests, 30 días) ----------
 
 /** Días que guarda el backend (src/common/request-log). */
-export const REQUEST_LOG_DAYS = 30;
+export { REQUEST_LOG_DAYS };
 
 export interface EndpointStat {
   method: string;
@@ -280,6 +289,12 @@ export interface RequestFilter {
 }
 
 const RECENT_LIMIT = 100;
+
+/** Requests por día de un cliente (30 días), de la caché por turno de tick (lib/daily-usage). */
+export async function getClientDailyUsage(userId: string): Promise<DailyUsage[]> {
+  await assertAdmin();
+  return getClientDaily(userId);
+}
 
 /** Qué endpoints usa un cliente, cuántos le fallan y sus últimos requests. */
 export async function getClientRequests(userId: string, filter: RequestFilter = {}): Promise<ClientRequests> {

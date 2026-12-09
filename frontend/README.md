@@ -26,6 +26,7 @@ protege las páginas (se renderizan en paralelo), y las rutas de `/api/admin` ha
 | Página | Qué se hace |
 |---|---|
 | **Resumen** | Ingresos del mes (y los últimos 6), recurrente estimado, pagos por validar, **fallas de la API de las últimas 24 h** (errores del servidor, de un courier o SUNAT y límites por minuto, agrupados por endpoint y mensaje, con cuántos clientes y el último), planes que vencen en 7 días o vencieron hace poco (con "Recordar" por WhatsApp y "Renovar") y clientes en prueba que ya usaron 70% o más de su cuota (posibles ventas). |
+| **Uso** | Cómo usan la API los clientes en 30 días (sin admins): requests por día y API, clientes activos, cuota cobrada del mes con proyección y los últimos 6 meses (exacta, de `plan_usage`), fallas nuestras vs. 4xx del cliente, requests por hora de Lima, una fila por cliente (tendencia de la semana, cuota por API, errores y señales: sin cuota, cerca del límite, le fallamos, muchos 4xx, sin uso esta semana, keys sin usar) y los endpoints más usados con p50/p95. Se calcula una vez por tick ([`src/lib/admin-usage.ts`](src/lib/admin-usage.ts)): los requests solo llegan a la base en el tick, así que el resultado queda en la caché de datos de Next hasta el siguiente y recargar no consulta la base. |
 | **Pagos** | Validar comprobantes (vista previa, aprobar en un clic, rechazar con motivo que le llega por correo), filtrar, buscar por cliente o N° de operación y exportar a CSV. |
 | **Clientes** | Todos, con su plan y consumo del mes; filtros (de pago, vencen en 7 días, vencidos, en prueba) y "Nuevo cliente" para alguien que aún no se registra. |
 | **Ficha de un cliente** | Por API: renovar o activar con un pago, asignar un plan sin pago (cortesía), extender días, ajustar la cuota (la del plan, o la de prueba si no tiene plan), reiniciar el consumo del mes y quitar el plan. Además **el uso de la API de los últimos 30 días** (qué endpoints llama, cuántos le fallan con su último error, cuota cobrada y tiempo medio, y sus últimos 100 requests con filtro por endpoint y por errores), sus **cuentas de Shalom Pro** y el historial de conexiones (letras A, B, C… por cuenta distinta, desde huellas: avisa si conectó más cuentas distintas en 30 días que las que permite su plan), su WhatsApp y notas internas (`client_profiles`), sus pagos, su consumo de 6 meses y sus API keys (el admin puede desactivar una, no reactivarla: pudo revocarla el cliente). |
@@ -33,6 +34,14 @@ protege las páginas (se renderizan en paralelo), y las rutas de `/api/admin` ha
 El uso de la API sale de `api_requests`, que escribe el backend (ver "Registro de requests"
 en `backend/README.md`): endpoint, status, tiempo, cuota y el error que recibió el cliente,
 nunca los cuerpos.
+
+**Gráficos**: shadcn/ui charts, o sea Recharts con [`src/components/ui/chart.tsx`](src/components/ui/chart.tsx)
+(config de series → colores en variables CSS, tooltip y leyenda) y
+[`src/components/charts/`](src/components/charts) (columnas apiladas, tendencia chica, colores por API y por
+resultado). Cada API usa el color de su marca en todos los gráficos (Olva un paso más oscuro para
+que se vea sobre blanco). Los requests por día de un cliente (su ficha en el admin y "Tu uso" en
+`/dashboard`) salen de [`src/lib/daily-usage.ts`](src/lib/daily-usage.ts), cacheados por cliente y tick
+como el dashboard de Uso. La página de estado no usa Recharts: sus barras son livianas y no cargan JS de gráficos.
 
 **Registrar pago** (botón arriba a la derecha, en todo el admin) es para cuando el
 cliente paga por fuera, p. ej. Yape por WhatsApp: se elige el cliente (o se escribe un

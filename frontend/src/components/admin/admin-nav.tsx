@@ -2,11 +2,12 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { ArrowLeft, CreditCard, LayoutDashboard, Users } from 'lucide-react';
+import { Activity, ArrowLeft, CreditCard, LayoutDashboard, Users } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 const NAV = [
   { href: '/admin', label: 'Resumen', icon: LayoutDashboard, exact: true },
+  { href: '/admin/usage', label: 'Uso', icon: Activity },
   { href: '/admin/payments', label: 'Pagos', icon: CreditCard },
   { href: '/admin/clients', label: 'Clientes', icon: Users },
 ];

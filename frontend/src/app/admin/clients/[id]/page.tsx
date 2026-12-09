@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ArrowLeft, Mail } from 'lucide-react';
-import { clientOption, getClient, getClientRequests, getClientShalomPro, proAccountsLimit, REQUEST_LOG_DAYS } from '@/lib/admin';
+import { clientOption, getClient, getClientDailyUsage, getClientRequests, getClientShalomPro, proAccountsLimit, REQUEST_LOG_DAYS } from '@/lib/admin';
 import { renewalMessage } from '@/lib/admin-messages';
 import { HUB } from '@/lib/brands';
 import { groupByBundle, PRODUCT_NAME, PRODUCTS, purchaseOf, renewalPurchase } from '@/lib/plans';
@@ -12,6 +12,8 @@ import { buttonClasses } from '@/components/ui/button';
 import { Badge, Card } from '@/components/ui/primitives';
 import { ApiName, Avatar, Empty, WhatsAppLink } from '@/components/admin/parts';
 import { ClientApiUsage } from '@/components/admin/api-usage';
+import { BarChart } from '@/components/charts/bar-chart';
+import { apiConfig, dayRows, OUTCOME_CONFIG } from '@/components/charts/series';
 import { ClientKeys } from '@/components/admin/client-keys';
 import { ClientPlanCard } from '@/components/admin/client-plan-card';
 import { ClientProfile } from '@/components/admin/client-profile';
@@ -45,8 +47,10 @@ export default async function AdminClientPage({
 }) {
   const [{ id }, query] = await Promise.all([params, searchParams]);
   const filter = { route: typeof query.route === 'string' && query.route ? query.route : undefined, errorsOnly: query.errors === '1' };
-  const [client, requests, shalomPro] = await Promise.all([getClient(id), getClientRequests(id, filter), getClientShalomPro(id)]);
+  // Los requests por día salen de la caché (uno por cliente cada media hora): ver lib/daily-usage.
+  const [client, requests, shalomPro, days] = await Promise.all([getClient(id), getClientRequests(id, filter), getClientShalomPro(id), getClientDailyUsage(id)]);
   if (!client) notFound();
+  const daily = requests.total > 0 ? days : null;
   const option = clientOption(client);
 
   // WhatsApp: si su plan vence pronto, el recordatorio para renovar; si no, un saludo.
@@ -108,6 +112,17 @@ export default async function AdminClientPage({
 
       <section>
         <h2 className="mb-3 font-semibold">Uso de la API (últimos {REQUEST_LOG_DAYS} días)</h2>
+        {daily && (
+          <Card className="mb-4 p-5">
+            <BarChart
+              config={OUTCOME_CONFIG}
+              unit="requests"
+              height={200}
+              ariaLabel={`Requests por día y resultado en los últimos ${REQUEST_LOG_DAYS} días`}
+              rows={dayRows(daily, (d) => ({ ok: d.ok, clientErrors: d.clientErrors, failures: d.failures }))}
+            />
+          </Card>
+        )}
         <ClientApiUsage data={requests} filter={filter} base={`/admin/clients/${client.id}`} days={REQUEST_LOG_DAYS} />
       </section>
 
@@ -135,6 +150,20 @@ export default async function AdminClientPage({
           <section>
             <h2 className="mb-3 font-semibold">Consumo de los últimos meses</h2>
             <Card className="overflow-x-auto">
+              <BarChart
+                className="border-b border-[var(--border)] p-5"
+                height={160}
+                unit="consultas"
+                labelLast
+                config={apiConfig([...PRODUCTS])}
+                ariaLabel="Consultas cobradas por mes y API (los valores están en la tabla)"
+                rows={client.history.map((h, i) => ({
+                  key: h.period,
+                  tick: periodLabel(h.period).replace(/ \d{4}$/, ''),
+                  title: `${periodLabel(h.period)}${i === client.history.length - 1 ? ' (en curso)' : ''}`,
+                  values: Object.fromEntries(PRODUCTS.map((p) => [p, h.used[p] ?? 0])),
+                }))}
+              />
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-[var(--border)] text-left text-xs text-[var(--muted)]">
