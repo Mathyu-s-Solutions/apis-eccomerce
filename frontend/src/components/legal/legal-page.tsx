@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { LEGAL, contactEmail } from '@/lib/legal';
+import { formatPhone, SUPPORT_WHATSAPP, supportWhatsappHref } from '@/lib/whatsapp';
 
 export interface LegalSection {
   id: string;
@@ -13,6 +14,15 @@ export function ContactLink() {
   return (
     <a href={`mailto:${email}`} className="font-medium text-[var(--accent)] underline-offset-2 hover:underline">
       {email}
+    </a>
+  );
+}
+
+/** WhatsApp de soporte como link. */
+export function SupportWhatsAppLink() {
+  return (
+    <a href={supportWhatsappHref()} target="_blank" rel="noopener noreferrer" className="font-medium text-[var(--accent)] underline-offset-2 hover:underline">
+      {formatPhone(SUPPORT_WHATSAPP)}
     </a>
   );
 }
@@ -55,7 +65,7 @@ export function LegalPage({ title, intro, sections }: { title: string; intro: Re
       <p className="mt-14 border-t border-[var(--border)] pt-6 text-sm text-[var(--muted)]">
         {LEGAL.owner}
         {LEGAL.ruc ? ` · RUC ${LEGAL.ruc}` : ''}
-        {LEGAL.address ? ` · ${LEGAL.address}` : ''} · Contacto: <ContactLink />
+        {LEGAL.address ? ` · ${LEGAL.address}` : ''} · Contacto: <ContactLink /> · WhatsApp: <SupportWhatsAppLink />
       </p>
     </div>
   );

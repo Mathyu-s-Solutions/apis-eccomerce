@@ -21,3 +21,15 @@ export function formatPhone(digits: string): string {
 export function whatsappHref(phone: string, text?: string): string {
   return `https://wa.me/${phone}${text ? `?text=${encodeURIComponent(text)}` : ''}`;
 }
+
+/**
+ * WhatsApp de soporte: ahí escriben los clientes ante cualquier problema (panel,
+ * footer, páginas legales y correos). NEXT_PUBLIC_SUPPORT_WHATSAPP lo cambia sin
+ * tocar el código (es pública: también la usan componentes del navegador).
+ */
+export const SUPPORT_WHATSAPP = normalizePhone(process.env.NEXT_PUBLIC_SUPPORT_WHATSAPP ?? '') ?? '51994283802';
+
+/** Chat de soporte, con el mensaje ya escrito si se da. */
+export function supportWhatsappHref(text?: string): string {
+  return whatsappHref(SUPPORT_WHATSAPP, text);
+}

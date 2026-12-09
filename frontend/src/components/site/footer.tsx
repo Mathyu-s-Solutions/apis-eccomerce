@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { BRAND_IDS, BRANDS, type Site } from '@/lib/brands';
 import { contactEmail } from '@/lib/legal';
+import { formatPhone, SUPPORT_WHATSAPP, supportWhatsappHref } from '@/lib/whatsapp';
 import { panelHref } from '@/lib/urls';
 import { directoryPath, getDirectory } from '@/lib/directory';
 import { allGuides, guidesFor } from '@/lib/guides';
@@ -95,6 +96,11 @@ export function Footer({ site }: { site: Site }) {
                 <li><Link href="/terminos" className={link}>Términos y condiciones</Link></li>
                 <li><Link href="/privacidad" className={link}>Política de privacidad</Link></li>
                 <li><a href={`mailto:${email}`} className={link}>Contacto</a></li>
+                <li>
+                  <a href={supportWhatsappHref()} target="_blank" rel="noopener noreferrer" className={link}>
+                    WhatsApp {formatPhone(SUPPORT_WHATSAPP)}
+                  </a>
+                </li>
               </ul>
             </div>
           </div>

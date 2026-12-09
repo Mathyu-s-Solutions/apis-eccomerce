@@ -9,6 +9,7 @@ import { Sidebar } from '@/components/dashboard/sidebar';
 import { PanelFrame } from '@/components/site/panel-frame';
 import { SiteLink } from '@/components/site/site-link';
 import { siteHref } from '@/lib/urls';
+import { formatPhone, SUPPORT_WHATSAPP, supportWhatsappHref } from '@/lib/whatsapp';
 
 export const metadata: Metadata = {
   title: { default: `Mi panel · ${HUB.name}`, template: `%s · ${HUB.name}` },
@@ -35,7 +36,21 @@ export default async function DashboardLayout({ children }: { children: ReactNod
       </header>
       <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col md:flex-row">
         <Sidebar isAdmin={user.isAdmin} email={user.email} docsHref={siteHref('hub', '/docs')} />
-        <main className="min-w-0 flex-1 p-4 md:p-8">{children}</main>
+        <main className="min-w-0 flex-1 p-4 md:p-8">
+          {children}
+          <p className="mt-12 border-t border-[var(--border)] pt-4 text-sm text-[var(--muted)]">
+            ¿Algún problema o duda? Escríbenos por WhatsApp al{' '}
+            <a
+              href={supportWhatsappHref(`Hola, soy ${user.email} (${HUB.name}). Tengo una consulta: `)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-medium text-[var(--accent)] hover:underline"
+            >
+              {formatPhone(SUPPORT_WHATSAPP)}
+            </a>
+            .
+          </p>
+        </main>
       </div>
     </PanelFrame>
   );

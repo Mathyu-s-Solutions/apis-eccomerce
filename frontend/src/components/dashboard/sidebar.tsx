@@ -3,8 +3,9 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { KeyRound, LayoutDashboard, CreditCard, ShieldCheck, LogOut, FileText, Loader2, BookOpen } from 'lucide-react';
+import { KeyRound, LayoutDashboard, CreditCard, ShieldCheck, LogOut, FileText, Loader2, BookOpen, MessageCircle } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { supportWhatsappHref } from '@/lib/whatsapp';
 import { startNavigationProgress } from '@/components/site/navigation-progress';
 
 const navItem = 'flex items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition-colors';
@@ -58,6 +59,15 @@ export function Sidebar({ isAdmin, email, docsHref }: { isAdmin: boolean; email:
       <a href={docsHref} className={cn(navItem, idle)}>
         <BookOpen size={17} />
         Documentación
+      </a>
+      <a
+        href={supportWhatsappHref(`Hola, soy ${email} (Mathyu's APIs). Tengo una consulta: `)}
+        target="_blank"
+        rel="noopener noreferrer"
+        className={cn(navItem, idle)}
+      >
+        <MessageCircle size={17} />
+        Ayuda por WhatsApp
       </a>
       <button
         onClick={logout}

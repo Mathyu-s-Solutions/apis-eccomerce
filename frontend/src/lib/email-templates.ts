@@ -4,6 +4,8 @@ import { emailLayout, escapeHtml, limaDate, panelUrl } from './email';
 import { freePlan, getPlan, groupByBundle, paymentMethodLabel, PRODUCT_NAME, PRODUCTS } from './plans';
 import { paymentLabel } from './subscriptions';
 import { billingPath } from './urls';
+import { HUB } from './brands';
+import { formatPhone, SUPPORT_WHATSAPP, supportWhatsappHref } from './whatsapp';
 
 /** Contenido de los correos automáticos. El envío está en email.ts. */
 
@@ -32,7 +34,7 @@ export function paymentReceivedEmail({ user, purchase, method, operationCode }: 
     <p style="margin:16px 0 0">Revisa que el monto haya llegado y apruébalo en el admin: al aprobarlo se activa su plan.</p>`;
   return {
     subject: `Pago por validar: S/ ${purchase.amountPen} de ${user.email} — ${purchase.name}`,
-    html: emailLayout({ title: 'Nuevo pago por validar', body, action: { label: 'Validar en el admin', href: panelUrl('/admin/payments') } }),
+    html: emailLayout({ title: 'Nuevo pago por validar', body, action: { label: 'Validar en el admin', href: panelUrl('/admin/payments') }, support: false }),
   };
 }
 
@@ -147,6 +149,32 @@ export function planExpiredEmail({ name, subs, pendingPayment }: {
       action: pendingPayment
         ? { label: 'Ver mi panel', href: panelUrl('/dashboard') }
         : { label: single ? 'Renovar mi plan' : 'Renovar mis planes', href: panelUrl(single?.renew ?? '/dashboard/billing') },
+    }),
+  };
+}
+
+/**
+ * Al cliente de pago, una sola vez, unos días después de su primer pago: cómo le va.
+ * Puede responder el correo (llega a CONTACT_EMAIL) o escribir por WhatsApp; el botón
+ * abre el chat con su correo ya escrito, para saber quién es.
+ */
+export function feedbackEmail({ name, email, plans }: { name: string | null; email: string; plans: string[] }): EmailContent {
+  const plan = joinEs(plans);
+  const ask = (q: string) => `<li style="margin:0 0 6px">${q}</li>`;
+  return {
+    subject: `¿Cómo te va con ${HUB.name}?`,
+    html: emailLayout({
+      title: '¿Cómo te va con tus APIs?',
+      body: `<p style="margin:0 0 12px">Hola${name ? ` ${escapeHtml(name)}` : ''},</p>
+        <p style="margin:0 0 12px">Gracias por confiar en nosotros con ${plans.length > 1 ? 'tus planes' : 'tu plan'} <b>${escapeHtml(plan)}</b>. Ya llevas un tiempo usando la API y nos gustaría saber cómo te va:</p>
+        <ul style="margin:0 0 12px;padding-left:20px">
+          ${ask('¿Para qué la estás usando (tu tienda, un sistema propio, n8n…)?')}
+          ${ask('¿Algo no funcionó como esperabas o te costó integrarlo?')}
+          ${ask('¿Qué te gustaría que agreguemos o mejoremos?')}
+        </ul>
+        <p style="margin:0 0 12px">Basta con responder este correo con un par de líneas: lo leemos todo y nos ayuda a decidir qué mejorar.</p>
+        <p style="margin:0">Y si algo no te funciona, no esperes: escríbenos por WhatsApp al <b>${formatPhone(SUPPORT_WHATSAPP)}</b> y lo vemos contigo.</p>`,
+      action: { label: 'Escribir por WhatsApp', href: supportWhatsappHref(`Hola, soy ${email} (${HUB.name}). Sobre ${plans.length > 1 ? 'mis planes' : 'mi plan'} ${plan}: `) },
     }),
   };
 }

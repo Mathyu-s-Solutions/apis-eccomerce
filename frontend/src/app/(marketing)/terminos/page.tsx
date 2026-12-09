@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { getSite } from '@/lib/brand-server';
 import { LEGAL } from '@/lib/legal';
 import { pageMetadata } from '@/lib/seo';
-import { ContactLink, LegalPage, type LegalSection } from '@/components/legal/legal-page';
+import { ContactLink, LegalPage, SupportWhatsAppLink, type LegalSection } from '@/components/legal/legal-page';
 
 export async function generateMetadata(): Promise<Metadata> {
   return pageMetadata(await getSite(), {
@@ -203,7 +203,7 @@ const SECTIONS: LegalSection[] = [
     title: 'Ley aplicable y reclamos',
     body: (
       <p>
-        Estos términos se rigen por las leyes del Perú. Si tienes un problema, escríbenos primero a <ContactLink /> para
+        Estos términos se rigen por las leyes del Perú. Si tienes un problema, escríbenos primero a <ContactLink /> o por WhatsApp al <SupportWhatsAppLink /> para
         resolverlo. Si eres consumidor, mantienes los derechos que te da el Código de Protección y Defensa del Consumidor (Ley
         29571), incluido acudir al Indecopi.
       </p>

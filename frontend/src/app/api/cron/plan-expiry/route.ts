@@ -1,12 +1,14 @@
 import { timingSafeEqual } from 'node:crypto';
 import { NextResponse } from 'next/server';
+import { notifyFeedback } from '@/lib/feedback';
 import { notifyPlanExpiry } from '@/lib/plan-expiry';
 
 export const maxDuration = 60;
 
 /**
  * Cron diario de Vercel (vercel.json): avisa por correo a quien se le vence un
- * plan en 3 días y a quien ya se le venció. Vercel manda
+ * plan en 3 días y a quien ya se le venció, y pide feedback a los clientes de pago
+ * una semana después de su primer pago (lib/feedback.ts). Vercel manda
  * `Authorization: Bearer $CRON_SECRET`; sin la variable, la ruta no existe.
  */
 export async function GET(request: Request) {
@@ -19,7 +21,7 @@ export async function GET(request: Request) {
     return NextResponse.json({ message: 'No autorizado' }, { status: 401 });
   }
 
-  const result = await notifyPlanExpiry();
+  const result = { ...(await notifyPlanExpiry()), feedback: await notifyFeedback() };
   console.log(`[cron] plan-expiry ${JSON.stringify(result)}`);
   return NextResponse.json(result);
 }

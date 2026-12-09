@@ -1,6 +1,7 @@
 import 'server-only';
 import { HUB } from './brands';
 import { PANEL_URL } from './urls';
+import { formatPhone, SUPPORT_WHATSAPP, supportWhatsappHref } from './whatsapp';
 
 /**
  * Correos con Resend (API REST con fetch, sin dependencias). Sin RESEND_API_KEY
@@ -86,11 +87,20 @@ export function limaDate(date: Date): string {
 /**
  * Marco común de los correos: título, cuerpo (HTML ya escapado) y un botón
  * opcional. Estilos en línea, que es lo que respetan los clientes de correo.
+ * Los de clientes cierran con el WhatsApp de soporte (`support: false` en los del dueño).
  */
-export function emailLayout({ title, body, action }: { title: string; body: string; action?: { label: string; href: string } }): string {
+export function emailLayout({ title, body, action, support = true }: {
+  title: string;
+  body: string;
+  action?: { label: string; href: string };
+  support?: boolean;
+}): string {
   const t = HUB.theme;
   const button = action
     ? `<p style="margin:28px 0 8px"><a href="${escapeHtml(action.href)}" style="display:inline-block;background:${t.primary};color:${t.onPrimary};text-decoration:none;font-weight:600;padding:12px 22px;border-radius:8px">${escapeHtml(action.label)}</a></p>`
+    : '';
+  const help = support
+    ? `<p style="margin:24px 0 0;padding-top:16px;border-top:1px solid ${t.tint};font-size:14px;color:${t.muted}">¿Algún problema o duda? Escríbenos por WhatsApp al <a href="${escapeHtml(supportWhatsappHref())}" style="color:${t.primary};font-weight:600">${formatPhone(SUPPORT_WHATSAPP)}</a>.</p>`
     : '';
   return `<!doctype html>
 <html lang="es">
@@ -101,6 +111,7 @@ export function emailLayout({ title, body, action }: { title: string; body: stri
       <h1 style="margin:0 0 16px;font-size:20px;line-height:1.3">${escapeHtml(title)}</h1>
       ${body}
       ${button}
+      ${help}
     </div>
     <p style="margin:20px 0 0;font-size:12px;color:${t.muted}">${escapeHtml(HUB.name)} · ${escapeHtml(HUB.tagline)}</p>
   </div>

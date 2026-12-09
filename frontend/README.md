@@ -73,11 +73,14 @@ plantillas están en [`src/lib/email-templates.ts`](src/lib/email-templates.ts).
 | Pago confirmado / no validado | Cliente | El admin aprueba o rechaza (la nota va como motivo), o registra un pago hecho por fuera. |
 | Tu plan vence pronto | Cliente | 3 días antes, si no tiene un pago por validar. |
 | Tu plan venció | Cliente | El día siguiente; si ya pagó, le dice que lo estamos validando. |
+| ¿Cómo te va? (feedback) | Cliente de pago | Una sola vez, 7 días después de su primer pago aprobado, si sigue con un plan de pago vigente (no a admins). |
 
-Los dos últimos los manda el cron diario de Vercel (`vercel.json`, 8:00 de Lima)
+Los tres últimos los manda el cron diario de Vercel (`vercel.json`, 8:00 de Lima)
 en `/api/cron/plan-expiry`: un correo por cliente (un pack va junto). Cada aviso
 queda en `sent_emails` para no repetirlo, y si Resend falla se reintenta al día
-siguiente. Los avisos de cuota, webhook caído y certificado de SUNAT salen del
+siguiente. El de feedback sale a lo más a 20 clientes por día ([`src/lib/feedback.ts`](src/lib/feedback.ts)).
+Las respuestas de los clientes llegan a `CONTACT_EMAIL`, y todos los correos a clientes
+cierran con el WhatsApp de soporte. Los avisos de cuota, webhook caído y certificado de SUNAT salen del
 worker del backend (ver su README).
 
 Con el [CLI de Resend](https://github.com/resend/resend-cli) (`npm i -g resend-cli`):
@@ -129,6 +132,7 @@ Para entrar al panel de admin, registra tu cuenta con un correo que esté en `AD
 | `CRON_SECRET` | Protege el cron diario de planes vencidos: Vercel lo manda como `Authorization: Bearer`. Sin ella, la ruta no existe. |
 | `NEXT_PUBLIC_YAPE_NUMBER` | Número que ve el cliente para pagar con Yape o Plin (las dos apps pagan al mismo número; el QR de `public/pay/yape-qr.png` también sirve en las dos). |
 | `NEXT_PUBLIC_PAY_NAME` | Nombre del titular que ve el cliente. |
+| `NEXT_PUBLIC_SUPPORT_WHATSAPP` | WhatsApp de soporte que ven los clientes (panel, footer, páginas legales y correos). Por defecto `+51 994 283 802`. |
 | `NEXT_PUBLIC_API_URL` | URL pública del backend (para los ejemplos de la doc). |
 | `NEXT_PUBLIC_PANEL_URL` | Solo con dominios propios: el panel único, `https://apis.mathyusolutions.com`. Las landings mandan ahí y `src/proxy.ts` redirige `/login`, `/register`, `/dashboard` y `/admin` de los otros dominios (una sola sesión). Sin ella, todo es relativo. |
 

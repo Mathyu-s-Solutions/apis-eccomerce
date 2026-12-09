@@ -7,6 +7,7 @@ import { Download, Loader2, Smartphone, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, Input, Label, Select, Alert } from '@/components/ui/primitives';
 import { formatSoles } from '@/lib/utils';
+import { formatPhone, SUPPORT_WHATSAPP, supportWhatsappHref } from '@/lib/whatsapp';
 
 /** QR de Yape: Plin también lo lee (los QR de Yape y Plin son interoperables). */
 const PAY_QR = '/pay/yape-qr.png';
@@ -71,6 +72,11 @@ export function PaymentForm({ choices, initial, number, payName }: Props) {
     return (
       <Alert tone="success">
         ¡Recibimos tu comprobante! Lo validaremos pronto y activaremos tu plan. Puedes ver el estado abajo.
+        Si tienes algún problema, escríbenos por WhatsApp al{' '}
+        <a href={supportWhatsappHref('Hola, acabo de subir mi comprobante de pago en el panel: ')} target="_blank" rel="noopener noreferrer" className="font-medium underline">
+          {formatPhone(SUPPORT_WHATSAPP)}
+        </a>
+        .
       </Alert>
     );
   }
