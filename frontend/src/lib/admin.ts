@@ -5,6 +5,7 @@ import { redirect } from 'next/navigation';
 import type { Prisma } from '@prisma/client';
 import { prisma } from './db';
 import { getCurrentUser, isAdminEmail, type CurrentUser } from './current-user';
+import { r2Configured, uploadProof } from './r2';
 import { currentPeriod } from './period';
 import { getClientDaily, REQUEST_LOG_DAYS, type DailyUsage } from './daily-usage';
 import {
@@ -607,7 +608,7 @@ export async function registerPayment(admin: CurrentUser, input: RegisterPayment
   const purchase = purchaseOf(input.purchase);
   if (!purchase) return { error: 'Elige un plan o un pack válido' } as const;
 
-  return prisma.$transaction(async (tx) => {
+  const txResult = await prisma.$transaction(async (tx) => {
     let user = input.userId
       ? await tx.user.findUnique({ where: { id: input.userId }, include: { subscriptions: true } })
       : await tx.user.findUnique({ where: { email: input.email! }, include: { subscriptions: true } });
@@ -645,7 +646,7 @@ export async function registerPayment(admin: CurrentUser, input: RegisterPayment
         operationCode: input.operationCode || null,
         note: input.note || null,
         proofMime: input.proof?.mime ?? '',
-        proofData: input.proof?.data ?? new Uint8Array(0),
+        proofData: r2Configured() && input.proof ? new Uint8Array(0) : (input.proof?.data ?? new Uint8Array(0)),
         status: 'approved',
         reviewedBy: admin.email,
         reviewedAt: now,
@@ -654,6 +655,17 @@ export async function registerPayment(admin: CurrentUser, input: RegisterPayment
     await grantPlans(tx, client.id, items, now);
     return { paymentId: payment.id, userId: client.id, created } as const;
   });
+
+  // Subir el comprobante a R2 fuera de la transacción (efecto externo).
+  if (!('error' in txResult) && input.proof && r2Configured()) {
+    try {
+      const proofKey = await uploadProof(txResult.paymentId, Buffer.from(input.proof.data), input.proof.mime);
+      await prisma.payment.update({ where: { id: txResult.paymentId }, data: { proofKey } });
+    } catch {
+      // Si falla R2: el comprobante simplemente no queda guardado (pago ya aprobado).
+    }
+  }
+  return txResult;
 }
 
 /** Lo que necesita el formulario de "Registrar pago" de un cliente. */

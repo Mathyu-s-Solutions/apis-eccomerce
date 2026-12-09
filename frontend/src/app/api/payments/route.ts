@@ -1,6 +1,7 @@
 import { after, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/current-user';
+import { r2Configured, uploadProof } from '@/lib/r2';
 import { getBundle, getPlan, PRODUCT_NAME, purchaseOf, type PaymentItem } from '@/lib/plans';
 import { paymentLabel } from '@/lib/subscriptions';
 import { upgradeQuote } from '@/lib/upgrade';
@@ -84,6 +85,41 @@ export async function POST(request: Request) {
   }
 
   const bytes = Buffer.from(await proof.arrayBuffer());
+
+  // Subir a R2 si está configurado; si falla, guardar en la BD (fallback).
+  let proofKey: string | null = null;
+  let proofData = bytes;
+  if (r2Configured()) {
+    // Creamos el registro primero para tener el id como clave en R2.
+    const draft = await prisma.payment.create({
+      data: {
+        userId: user.id,
+        product: purchase.product,
+        plan: purchase.plan,
+        amountPen: purchase.amountPen,
+        monthlyLimit: purchase.monthlyLimit,
+        items: purchase.items as unknown as object[],
+        method,
+        operationCode,
+        proofMime: proof.type,
+        proofData: Buffer.alloc(0),
+        status: 'pending',
+      },
+    });
+    try {
+      proofKey = await uploadProof(draft.id, bytes, proof.type);
+      await prisma.payment.update({ where: { id: draft.id }, data: { proofKey } });
+    } catch {
+      // R2 falló: actualizamos con los bytes en la BD para no perder el comprobante.
+      await prisma.payment.update({ where: { id: draft.id }, data: { proofData: bytes } });
+    }
+    after(async () => {
+      const { subject, html } = paymentReceivedEmail({ user, purchase, method, operationCode });
+      await notifyOwner(subject, html, [{ filename: `comprobante.${PROOF_EXT[proof.type] ?? 'bin'}`, content: bytes }]);
+    });
+    return NextResponse.json({ ok: true, id: draft.id });
+  }
+
   const payment = await prisma.payment.create({
     data: {
       userId: user.id,
@@ -95,7 +131,8 @@ export async function POST(request: Request) {
       method,
       operationCode,
       proofMime: proof.type,
-      proofData: bytes,
+      proofData,
+      proofKey,
       status: 'pending',
     },
   });

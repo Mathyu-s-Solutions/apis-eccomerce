@@ -72,6 +72,7 @@ model Payment {
   operationCode String?   @map("operation_code")
   proofMime     String    @map("proof_mime")
   proofData     Bytes     @map("proof_data")
+  proofKey      String?   @map("proof_key")
   items         Json?
   status        String    @default("pending")
   note          String?
