@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { HttpException, Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { chromium } from 'patchright';
 import { UpstreamError } from '../../../common/errors/upstream.error';
 import { CONFIG_TOKEN, type AppConfig } from '../../../config/configuration';
@@ -50,7 +50,10 @@ export class ShalomProBrowserLogin {
         this.logger.warn('Proxy principal sin servicio en el login de Shalom Pro: se repite por el de respaldo.');
         return this.loginVia((await this.proxies.pick())!, email, password);
       }
-      throw err;
+      if (err instanceof HttpException) throw err;
+      // Falló Chromium (timeout, página caída): 502 con mensaje, no un 500 "error inesperado".
+      this.logger.warn(`Login de Shalom Pro por navegador falló: ${String(err).split('\n')[0]}`);
+      throw new UpstreamError(SHALOM_PRO, 'No se pudo entrar a Shalom Pro: la página no respondió a tiempo. Reintenta en unos minutos.', { status: 502, cause: err });
     }
   }
 

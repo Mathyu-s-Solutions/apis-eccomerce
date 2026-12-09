@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { Inject, Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
+import { HttpException, Inject, Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
 import { type BrowserContext, chromium, type Page } from 'patchright';
 import { UpstreamError } from '../../common/errors/upstream.error';
 import { CONFIG_TOKEN, type AppConfig } from '../../config/configuration';
@@ -118,7 +118,13 @@ export class ShalomBrowserTracker implements OnModuleDestroy {
         await this.close();
         return this.doLookup(by, true);
       }
-      throw err;
+      if (err instanceof HttpException) throw err;
+      // Falló Chromium (timeout de carga, página caída, túnel del proxy): un 502 que el cliente entiende
+      // y con el que ShalomService prueba con Shalom Pro (con el error crudo era un 500 sin plan B).
+      // Se cierra el navegador: la próxima búsqueda no reutiliza una página rota.
+      this.logger.warn(`Rastreo por navegador falló: ${String(err).split('\n')[0]}`);
+      await this.close();
+      throw new UpstreamError('shalom', 'El rastreo por navegador no obtuvo respuesta de Shalom.', { status: 502, cause: err });
     }
   }
 
