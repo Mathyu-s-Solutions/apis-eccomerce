@@ -44,6 +44,14 @@ export function needsDeclaration(senderDocument: string, recipientDocument: stri
 export const DECLARATION_HINT =
   `declaration: lo que envías, para la declaración jurada de Shalom Pro: ${DECLARATION_KEYS.map((k) => `${k} (${SHALOM_DECLARATIONS[k]})`).join(', ')}`;
 
+/**
+ * Cobro Seguro de Shalom Pro: el destinatario paga el producto al recoger y Shalom se lo deposita al
+ * remitente en 48 h hábiles, con 5% de comisión. Hasta S/2000, 1 paquete hasta el tamaño L y solo
+ * entrega en agencia (PDF "Cobro Seguro" del portal y `ServicioCobranza` de `FormEnvio-*.js`, 11-dic-2026).
+ * La cuenta lo activa una vez en pro.shalom.pe/cobroseguro (cuenta BCP o BBVA a nombre del titular).
+ */
+export const SECURE_COLLECTION = { maxPen: 2000, commissionRate: 0.05, activateUrl: 'https://pro.shalom.pe/cobroseguro' } as const;
+
 /** Claves que Shalom Pro no acepta (números repetidos o consecutivos), más 0000 y 0123. */
 export const WEAK_SECURITY_CODES = ['0000', '1111', '2222', '3333', '4444', '5555', '6666', '7777', '8888', '9999', '0123', '1234', '2345', '3456', '4567', '5678', '6789'];
 
@@ -130,10 +138,21 @@ export const ShalomShipmentSchema = z
       .optional(),
     /** Declaración jurada: la pide Shalom Pro entre personas naturales; con RUC de un lado no se manda. */
     declaration: z.enum(DECLARATION_KEYS, { error: DECLARATION_HINT }).optional(),
+    /** Cobro Seguro: lo que el destinatario paga por el producto al recoger, en soles. */
+    collectAmount: z
+      .number({ error: 'collectAmount: el monto a cobrar en soles' })
+      .positive('collectAmount: mayor que 0')
+      .max(SECURE_COLLECTION.maxPen, `collectAmount: hasta S/${SECURE_COLLECTION.maxPen} (el tope del Cobro Seguro de Shalom)`)
+      .refine((n) => Math.abs(n * 100 - Math.round(n * 100)) < 1e-6, 'collectAmount: hasta 2 decimales')
+      .optional(),
   })
   .superRefine((v, ctx) => {
     const issue: Issue = (path, message) => ctx.addIssue({ code: 'custom', path, message });
     checkParcel(v, issue);
+    if (v.collectAmount !== undefined) {
+      if (v.quantity !== 1) issue(['quantity'], 'Con Cobro Seguro (collectAmount) Shalom acepta 1 paquete por envío.');
+      if (v.package === 'custom') issue(['package'], 'Con Cobro Seguro (collectAmount) Shalom acepta hasta el Paquete L: usa envelope, xxs, xs, s, m o l.');
+    }
     const type = documentType(v.recipient.document);
     if (!type) issue(['recipient', 'document'], 'recipient.document no es un DNI, CE, RUC (10/20) ni pasaporte válido.');
     if (type && type !== 'RUC') {

@@ -228,6 +228,16 @@ Necesita BD, `SUNAT_SECRETS_KEY` (cifra la contraseña y la sesión) y el captch
    `POST /v1/shalom/shipments/quote` (1 consulta) cotiza con los mismos campos de ruta y
    bulto, sin crear la guía: es la tarifa de Shalom Pro (`/envia_ya/tariff/calculate`), la
    única que calcula "otra medida" (POST /quote, la pública, solo da las cajas).
+   **Cobro Seguro**: `collectAmount` (soles, hasta 2000, 2 decimales) es lo que el destinatario
+   paga por el producto al recoger. Shalom se lo deposita al titular en 48 h hábiles, con 5% de
+   comisión. Solo con `quantity: 1`, hasta el Paquete L (no `custom`) y entrega en agencia.
+   Va en `servicio_cobranza: 1` y `servicio_cobranza_costo` (el monto, no la comisión). Antes de
+   registrar al destinatario se frena si el perfil (`/auth/me` → `collection_management.authorization_status`)
+   está en revisión o denegado, y se pregunta a `GET /envia_ya/service_order/validar-servicio-cobranza`,
+   como el portal: si no deja, 400 sin registrar nada. La cuenta lo activa una vez en
+   pro.shalom.pe/cobroseguro (cuenta BCP o BBVA a nombre del titular; Shalom valida en ~48 h).
+   `GET /v1/shalom/pro/account/secure-collection` (o `/pro/accounts/{account}/secure-collection`)
+   dice en vivo si la cuenta puede usarlo: `status` y `enabled` + `message` de Shalom.
 3. `GET /v1/shalom/shipments/{oseId}/label` y `/ticket`: rótulo y ticket en PDF, solo
    de guías que ese cliente creó con la API (`shalom_pro_shipments`). Los `ose_id` son
    correlativos: así la API no sirve para pedir PDFs de guías ajenas. Se piden con la

@@ -13,6 +13,7 @@ import {
   DEFAULT_PRO_ACCOUNT,
   documentType,
   needsDeclaration,
+  SECURE_COLLECTION,
   SHALOM_DECLARATIONS,
   type ShalomDeclaration,
   type ShalomPackage,
@@ -24,7 +25,7 @@ import {
 } from '../dto/shalom-pro.dto';
 import { guideKey, ShalomGuideCache } from '../shalom-guide-cache';
 import type { TrackingResult } from '../../../common/courier/tracking.model';
-import { CookieJar, failed, pick, type ProFile, SHALOM_PRO, ShalomProClient, ShalomProSessionExpired } from './shalom-pro.client';
+import { CookieJar, failed, messageOf, pick, type ProFile, SHALOM_PRO, ShalomProClient, ShalomProSessionExpired } from './shalom-pro.client';
 import { findProItem, mapProTracking, PRO_LIST_ORDER, PRO_LISTS, proItems, proLastPage, type ProList } from './shalom-pro-tracking';
 
 const HOUR = 60 * 60 * 1000;
@@ -108,6 +109,8 @@ export interface ShalomShipment {
   recipient: { document: string; alreadyRegistered: boolean };
   /** Lo declarado en la declaración jurada; null si no se manda (remitente o destinatario con RUC). */
   declaration: ShalomDeclaration | null;
+  /** Cobro Seguro: lo que el destinatario paga por el producto al recoger; null sin Cobro Seguro. */
+  collectAmount: number | null;
   /** Rutas para descargar el rótulo y el ticket en PDF (con tu API key). */
   label: string;
   ticket: string;
@@ -129,6 +132,25 @@ export interface ShalomShipmentQuote {
   currency: 'PEN';
   origin: { code: string; name: string };
   destination: { code: string; name: string };
+}
+
+/**
+ * Cobro Seguro de la cuenta, de `collection_management.authorization_status` en `/auth/me`
+ * (como su front: 2 aprobado, 3 denegado y otro valor en revisión). `not_registered`: nunca lo
+ * pidió; null: el perfil no trae el dato.
+ */
+export type SecureCollectionStatus = 'approved' | 'pending' | 'denied' | 'not_registered';
+
+export interface SecureCollectionView {
+  account: string;
+  status: SecureCollectionStatus | null;
+  /** Lo que responde Shalom Pro al activar el Cobro Seguro en "Envía ya": si se puede usar ahora. */
+  enabled: boolean;
+  /** El motivo que da Shalom Pro si no se puede usar. */
+  message: string | null;
+  maxAmount: number;
+  commissionRate: number;
+  activateUrl: string;
 }
 
 const str =(v: unknown): string => (v === null || v === undefined ? '' : String(v).trim());
@@ -196,6 +218,28 @@ export function senderOf(body: unknown): ProSender | null {
     phone: str(c.phone || me.phone) || null,
     email,
   };
+}
+
+export function secureCollectionStatusOf(body: unknown): SecureCollectionStatus | null {
+  const me = pick(body, (l) => 'collection_management' in l);
+  if (!me) return null;
+  const cm = me.collection_management as Record<string, unknown> | null | undefined;
+  if (!cm || typeof cm !== 'object') return 'not_registered';
+  const status = Number(cm.authorization_status);
+  if (status === 2) return 'approved';
+  if (status === 3) return 'denied';
+  return 'pending';
+}
+
+/** Por qué no se puede crear una guía con Cobro Seguro, si su perfil ya lo dice (como el portal). */
+function secureCollectionBlocked(status: SecureCollectionStatus | null): string | null {
+  if (status === 'pending') {
+    return 'El Cobro Seguro de tu cuenta de Shalom Pro está en revisión (Shalom lo valida en unas 48 h hábiles). Mientras tanto crea la guía sin collectAmount.';
+  }
+  if (status === 'denied') {
+    return `Shalom no aprobó el Cobro Seguro de tu cuenta de Shalom Pro: revisa los datos en ${SECURE_COLLECTION.activateUrl} (la cuenta BCP o BBVA debe estar a nombre del titular) o escribe a Shalom.`;
+  }
+  return null;
 }
 
 /** Orígenes permitidos para un destino aéreo (`origenes_aereos`: arreglo, JSON o lista). */
@@ -266,8 +310,10 @@ export function buildServiceOrder(i: {
     grrs: JSON.stringify((dto.referralGuides ?? []).map((g) => ({ guide: g.number, series: g.series }))),
     clave: i.securityCode,
     aereo: dto.air ? 1 : 0,
-    servicio_cobranza: 0,
-    servicio_cobranza_costo: 0,
+    // Cobro Seguro: `servicio_cobranza_costo` es el monto a cobrar al destinatario ("Monto declarado
+    // por cobrar"), no la comisión; el portal lo manda como el texto del campo ("150.5").
+    servicio_cobranza: dto.collectAmount !== undefined ? 1 : 0,
+    servicio_cobranza_costo: dto.collectAmount !== undefined ? String(Math.round(dto.collectAmount * 100) / 100) : 0,
     declaracion_jurada: i.declaration ? SHALOM_DECLARATIONS[i.declaration] : '',
   };
 }
@@ -598,13 +644,16 @@ export class ShalomProService {
       const { origin, destination } = this.route(await this.terminals(jar), dto);
       const product = this.product(await this.products(sessionKey(account), jar), dto.package);
       const price = await this.tariff(jar, origin, destination, dto);
-      const sender = senderOf(await this.client.call(jar, 'GET', '/auth/me'));
+      const me = await this.client.call(jar, 'GET', '/auth/me');
+      const sender = senderOf(me);
       if (!sender?.document || !sender.name) {
         throw new UpstreamError(SHALOM_PRO, 'No se pudo leer el remitente de tu cuenta de Shalom Pro: completa tu perfil en pro.shalom.pe.', { status: 400 });
       }
       const senderPhone = dto.senderPhone ?? sender.phone;
       if (!senderPhone) throw new BadRequestException('Tu cuenta de Shalom Pro no tiene celular: mándalo en senderPhone.');
       const declaration = declarationOf(dto, sender.document);
+      // Antes de registrar al destinatario: si la cuenta no puede usar Cobro Seguro no queda nada a medias.
+      if (dto.collectAmount !== undefined) await this.assertSecureCollection(jar, me);
       const recipient = await this.recipient(jar, dto.recipient);
       const body = buildServiceOrder({ dto, origin, destination, product, price, sender: { ...sender, phone: senderPhone }, recipientUuid: recipient.uuid, securityCode, declaration });
       const saved = await this.client.call(jar, 'POST', '/envia_ya/service_order/save', body);
@@ -648,10 +697,54 @@ export class ShalomProService {
       destination: { code: str(destination.ter_id), name: terminalName(destination) },
       recipient: { document: dto.recipient.document, alreadyRegistered: recipient.existing },
       declaration,
+      collectAmount: dto.collectAmount ?? null,
       label: `/v1/shalom/shipments/${oseId}/label`,
       ticket: `/v1/shalom/shipments/${oseId}/ticket`,
       raw: data,
     };
+  }
+
+  /**
+   * Si la cuenta puede crear guías con Cobro Seguro ahora: el estado de su perfil y lo que responde
+   * Shalom Pro al activarlo en "Envía ya" (`validar-servicio-cobranza`). Consulta Shalom en vivo.
+   */
+  async secureCollection(userId: string, ref: string = DEFAULT_PRO_ACCOUNT): Promise<SecureCollectionView> {
+    const account = await this.find(userId, ref);
+    return this.withSession(account, async (jar) => {
+      const status = secureCollectionStatusOf(await this.client.call(jar, 'GET', '/auth/me'));
+      const check = await this.validateSecureCollection(jar);
+      return {
+        account: account.ref,
+        status,
+        enabled: check.ok,
+        message: check.ok ? null : check.message,
+        maxAmount: SECURE_COLLECTION.maxPen,
+        commissionRate: SECURE_COLLECTION.commissionRate,
+        activateUrl: SECURE_COLLECTION.activateUrl,
+      };
+    });
+  }
+
+  /** Lo que pregunta el portal antes de seguir con Cobro Seguro: `{ success, message }`. */
+  private async validateSecureCollection(jar: CookieJar): Promise<{ ok: true } | { ok: false; message: string }> {
+    const res = await this.client.request(jar, 'GET', '/envia_ya/service_order/validar-servicio-cobranza');
+    if (res.status < 400 && !failed(res.body)) return { ok: true };
+    return { ok: false, message: messageOf(res.body) ?? `Shalom Pro respondió ${res.status}` };
+  }
+
+  /** Como el portal: frena con el estado del perfil (en revisión, denegado) y luego pregunta a Shalom. */
+  private async assertSecureCollection(jar: CookieJar, me: unknown): Promise<void> {
+    const blocked = secureCollectionBlocked(secureCollectionStatusOf(me));
+    if (blocked) throw new UpstreamError(SHALOM_PRO, blocked, { status: 400 });
+    const check = await this.validateSecureCollection(jar);
+    if (!check.ok) {
+      throw new UpstreamError(
+        SHALOM_PRO,
+        `Shalom Pro no deja usar Cobro Seguro con esta cuenta: ${check.message.replace(/\.$/, '')}. ` +
+          `Se activa una vez en ${SECURE_COLLECTION.activateUrl} (cuenta BCP o BBVA a nombre del titular; Shalom lo valida en unas 48 h hábiles).`,
+        { status: 400 },
+      );
+    }
   }
 
   /**

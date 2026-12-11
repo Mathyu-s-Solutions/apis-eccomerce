@@ -17,6 +17,7 @@ import {
   proAccountsLimit,
   proAccountsOfPlan,
   proAccountsPerWindow,
+  secureCollectionStatusOf,
   senderOf,
   ShalomProService,
 } from '../src/modules/shalom/pro/shalom-pro.service';
@@ -110,6 +111,20 @@ describe('ShalomShipmentSchema', () => {
     // "Articulos de uso personal" ya no está entre las opciones del portal.
     const r = ShalomShipmentSchema.safeParse({ ...shipment(), declaration: 'personal' });
     expect(r.success ? [] : r.error.issues.map((i) => [i.path.join('.'), i.message])).toEqual([['declaration', expect.stringContaining('clothes (Ropa (Uso personal))')]]);
+  });
+
+  it('Cobro Seguro: monto hasta S/2000 con 2 decimales, 1 paquete y hasta el Paquete L', () => {
+    expect(errors({ collectAmount: 150.5 })).toEqual([]);
+    expect(errors({ collectAmount: 2000 })).toEqual([]);
+    expect(errors({ collectAmount: 19.99 })).toEqual([]);
+    expect(errors({ collectAmount: 0 })).toEqual(['collectAmount']);
+    expect(errors({ collectAmount: 2000.01 })).toEqual(['collectAmount']);
+    expect(errors({ collectAmount: 10.555 })).toEqual(['collectAmount']);
+    expect(errors({ collectAmount: '150' })).toEqual(['collectAmount']);
+    expect(errors({ collectAmount: 100, quantity: 2 })).toEqual(['quantity']);
+    expect(errors({ collectAmount: 100, package: 'custom', weightKg: 3 })).toEqual(['package']);
+    // Sin Cobro Seguro, varios bultos y otra medida siguen valiendo.
+    expect(errors({ quantity: 2, package: 'custom', weightKg: 3 })).toEqual([]);
   });
 
   it('acepta el identificador de la cuenta (id del negocio) y rechaza otros caracteres', () => {
@@ -206,10 +221,40 @@ describe('buildServiceOrder', () => {
     const body = buildServiceOrder({ ...base, dto: shipment({ air: true, payer: 'recipient', package: 'custom', weightKg: 3, lengthCm: 30, widthCm: 20, heightCm: 10 }) });
     expect(body).toMatchObject({ destino: '07', aereo: 1, tipo_pago: 'DESTINATARIO', peso: 3, largo: 0.3, ancho: 0.2, alto: 0.1 });
   });
+
+  it('Cobro Seguro: el monto a cobrar va en servicio_cobranza_costo, como el texto del campo del portal', () => {
+    expect(buildServiceOrder({ ...base, dto: shipment() })).toMatchObject({ servicio_cobranza: 0, servicio_cobranza_costo: 0 });
+    expect(buildServiceOrder({ ...base, dto: shipment({ collectAmount: 150.5 }) })).toMatchObject({ servicio_cobranza: 1, servicio_cobranza_costo: '150.5' });
+    expect(buildServiceOrder({ ...base, dto: shipment({ collectAmount: 80 }) })).toMatchObject({ servicio_cobranza: 1, servicio_cobranza_costo: '80' });
+  });
+});
+
+describe('secureCollectionStatusOf', () => {
+  const me = (collection?: unknown) => ({ success: true, message: '', data: { person: { document: '44556677' }, ...(collection === undefined ? {} : { collection_management: collection }) } });
+
+  it('lee el estado del Cobro Seguro del perfil, como el portal (2 aprobado, 3 denegado, otro en revisión)', () => {
+    expect(secureCollectionStatusOf(me({ authorization_status: 2 }))).toBe('approved');
+    expect(secureCollectionStatusOf(me({ authorization_status: '2' }))).toBe('approved');
+    expect(secureCollectionStatusOf(me({ authorization_status: 3 }))).toBe('denied');
+    expect(secureCollectionStatusOf(me({ authorization_status: 0 }))).toBe('pending');
+    expect(secureCollectionStatusOf(me({ authorization_status: 1 }))).toBe('pending');
+    expect(secureCollectionStatusOf(me(null))).toBe('not_registered');
+    expect(secureCollectionStatusOf(me())).toBeNull();
+  });
 });
 
 /** Shalom Pro simulado: rutas de /api/v1 y conteo de logins. */
-function fakePro(opts: { recipientExists?: boolean; expireFirst?: string; lists?: Partial<Record<'transit' | 'pending' | 'history', any[]>> } = {}) {
+function fakePro(
+  opts: {
+    recipientExists?: boolean;
+    expireFirst?: string;
+    lists?: Partial<Record<'transit' | 'pending' | 'history', any[]>>;
+    /** `collection_management` del perfil (sin la clave si no se indica). */
+    collection?: Record<string, unknown> | null;
+    /** Respuesta de validar-servicio-cobranza. */
+    validate?: { success: boolean; message: string };
+  } = {},
+) {
   const calls: Array<{ path: string; body: unknown; session?: string }> = [];
   let logins = 0;
   // Reloj que avanza 1 s por evento: el orden de conexiones y guías se distingue.
@@ -219,7 +264,15 @@ function fakePro(opts: { recipientExists?: boolean; expireFirst?: string; lists?
   const list = (items: any[] = []) => () => ({ success: true, message: 'Lista', data: { success: true, message: 'Lista', data: { items, meta: { current_page: 1, last_page: 1, per_page: 50, total: items.length } } } });
   let expire = opts.expireFirst;
   const routes: Record<string, (body: any) => unknown> = {
-    '/auth/me': () => ({ success: true, message: 'ok', data: { person: { document: '44556677', name: 'JUAN', last_name: 'RAMOS', sur_name: 'DIAZ', phone: '912345678' } } }),
+    '/auth/me': () => ({
+      success: true,
+      message: 'ok',
+      data: {
+        person: { document: '44556677', name: 'JUAN', last_name: 'RAMOS', sur_name: 'DIAZ', phone: '912345678' },
+        ...('collection' in opts ? { collection_management: opts.collection } : {}),
+      },
+    }),
+    '/envia_ya/service_order/validar-servicio-cobranza': () => opts.validate ?? { success: true, message: 'OK' },
     '/envia_ya/terminals': () => ({
       Map: [
         { ter_id: 220, lugar_over: 'Malvinas', origen: 1, destino: 1, ter_habilitado_OS: 1, ter_aereo: 1 },
@@ -456,6 +509,74 @@ describe('ShalomProService', () => {
     await expect(pro.service.createShipment('user-1', shipment({ destination: '9', air: true }))).rejects.toThrow(/no recibe envíos aéreos/);
     await expect(pro.service.createShipment('user-1', shipment({ destination: '404' }))).rejects.toBeInstanceOf(BadRequestException);
     expect(pro.paths()).not.toContain('/envia_ya/service_order/save');
+  });
+
+  describe('Cobro Seguro', () => {
+    const VALIDATE = '/envia_ya/service_order/validar-servicio-cobranza';
+
+    it('con la cuenta aprobada pregunta a Shalom como el portal y manda el monto en la guía', async () => {
+      const pro = fakePro({ collection: { authorization_status: 2 } });
+      await pro.service.connect('user-1', { email: 'a@b.pe', password: 'x' });
+      const result = await pro.service.createShipment('user-1', shipment({ collectAmount: 150.5 }));
+      expect(result.collectAmount).toBe(150.5);
+      expect(pro.calls.find((c) => c.path === '/envia_ya/service_order/save')?.body).toMatchObject({ servicio_cobranza: 1, servicio_cobranza_costo: '150.5' });
+      // Se valida antes de registrar al destinatario.
+      expect(pro.paths().indexOf(VALIDATE)).toBeLessThan(pro.paths().indexOf('/service-orders/recipients/save'));
+    });
+
+    it('sin collectAmount no pregunta y la guía sale sin Cobro Seguro', async () => {
+      const pro = fakePro({ collection: { authorization_status: 2 } });
+      await pro.service.connect('user-1', { email: 'a@b.pe', password: 'x' });
+      const result = await pro.service.createShipment('user-1', shipment());
+      expect(result.collectAmount).toBeNull();
+      expect(pro.paths()).not.toContain(VALIDATE);
+      expect(pro.calls.find((c) => c.path === '/envia_ya/service_order/save')?.body).toMatchObject({ servicio_cobranza: 0, servicio_cobranza_costo: 0 });
+    });
+
+    it('en revisión o denegado responde 400 sin registrar nada (ni preguntar)', async () => {
+      for (const [status, message] of [
+        [0, /en revisión/],
+        [3, /no aprobó el Cobro Seguro/],
+      ] as const) {
+        const pro = fakePro({ collection: { authorization_status: status } });
+        await pro.service.connect('user-1', { email: 'a@b.pe', password: 'x' });
+        const err = await pro.service.createShipment('user-1', shipment({ collectAmount: 100 })).catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(UpstreamError);
+        expect((err as UpstreamError).getStatus()).toBe(400);
+        expect((err as UpstreamError).message).toMatch(message);
+        expect(pro.paths()).not.toContain(VALIDATE);
+        expect(pro.paths()).not.toContain('/service-orders/recipients/save');
+        expect(pro.paths()).not.toContain('/envia_ya/service_order/save');
+      }
+    });
+
+    it('si Shalom no lo deja (p. ej. nunca lo activó) responde 400 con su motivo y cómo activarlo', async () => {
+      const pro = fakePro({ collection: null, validate: { success: false, message: 'Debe activar el servicio de Cobro Seguro.' } });
+      await pro.service.connect('user-1', { email: 'a@b.pe', password: 'x' });
+      const err = await pro.service.createShipment('user-1', shipment({ collectAmount: 100 })).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(UpstreamError);
+      expect((err as UpstreamError).getStatus()).toBe(400);
+      expect((err as UpstreamError).message).toMatch(/Debe activar el servicio de Cobro Seguro\. Se activa una vez en https:\/\/pro\.shalom\.pe\/cobroseguro/);
+      expect(pro.paths()).not.toContain('/envia_ya/service_order/save');
+    });
+
+    it('GET secure-collection: el estado del perfil y lo que responde Shalom', async () => {
+      const approved = fakePro({ collection: { authorization_status: 2 } });
+      await approved.service.connect('user-1', { email: 'a@b.pe', password: 'x' });
+      expect(await approved.service.secureCollection('user-1')).toEqual({
+        account: 'default',
+        status: 'approved',
+        enabled: true,
+        message: null,
+        maxAmount: 2000,
+        commissionRate: 0.05,
+        activateUrl: 'https://pro.shalom.pe/cobroseguro',
+      });
+      const never = fakePro({ collection: null, validate: { success: false, message: 'Debe activar el servicio.' } });
+      await never.service.connect('user-1', { email: 'a@b.pe', password: 'x' });
+      expect(await never.service.secureCollection('user-1')).toMatchObject({ status: 'not_registered', enabled: false, message: 'Debe activar el servicio.' });
+      await expect(never.service.secureCollection('user-1', 'otra')).rejects.toBeInstanceOf(NotFoundException);
+    });
   });
 
   it('entrega rótulo y ticket solo de las guías que ese cliente creó', async () => {

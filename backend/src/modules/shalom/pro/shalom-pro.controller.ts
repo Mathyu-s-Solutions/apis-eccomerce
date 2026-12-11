@@ -12,6 +12,7 @@ import {
   DEFAULT_PRO_ACCOUNT,
   PRO_ACCOUNT_REF,
   PRO_ACCOUNT_REF_HINT,
+  SECURE_COLLECTION,
   SHALOM_DECLARATIONS,
   SHALOM_PACKAGES,
   ShalomProAccountSchema,
@@ -51,6 +52,12 @@ const DOCUMENT_ACCOUNT =
   'Se pide con la cuenta de Shalom Pro con la que se creó la guía, así que `account` es opcional. ' +
   'Si lo mandas, se pide con esa cuenta (una de las tuyas): sirve para las guías que creaste reconectando la cuenta con otro correo antes de cada una.';
 const DOCUMENT_ACCOUNT_QUERY = { name: 'account', required: false, description: 'Identificador de la cuenta (el de PUT /pro/accounts/{account}).', example: 'tienda-2' };
+
+const SECURE_COLLECTION_DESCRIPTION =
+  'Consulta Shalom Pro en vivo. `status`: `approved`, `pending` (Shalom lo valida en unas 48 h hábiles), `denied` o `not_registered` (null si Shalom no lo informa). ' +
+  '`enabled` es lo que responde Shalom Pro al activar el Cobro Seguro en "Envía ya" y `message`, su motivo si no se puede. ' +
+  `Se activa una vez en ${SECURE_COLLECTION.activateUrl}: cuenta BCP o BBVA a nombre del titular (de ahorros si es persona, corriente si es empresa). ` +
+  'Con la cuenta aprobada, manda `collectAmount` en POST /shipments.';
 
 function oseIdOf(raw: string): string {
   if (!/^\d{1,12}$/.test(raw)) throw new BadRequestException('oseId: el id interno de la guía (el oseId que devolvió POST /v1/shalom/shipments).');
@@ -156,6 +163,25 @@ export class ShalomProController {
     return { account: ref, disconnected: true };
   }
 
+  // ─── Cobro Seguro ──────────────────────────────────────────────────────────
+
+  @Get('pro/account/secure-collection')
+  @Cost(0)
+  // Consulta Shalom Pro en vivo con la sesión de la cuenta.
+  @Throttle({ key: { limit: 10, ttl: 60_000 } })
+  @ApiOperation({ summary: 'Si tu cuenta de Shalom Pro puede crear guías con Cobro Seguro', description: SECURE_COLLECTION_DESCRIPTION })
+  secureCollection(@CurrentKey() key: ApiKeyRecord) {
+    return this.pro.secureCollection(ownerOf(key));
+  }
+
+  @Get('pro/accounts/:account/secure-collection')
+  @Cost(0)
+  @Throttle({ key: { limit: 10, ttl: 60_000 } })
+  @ApiOperation({ summary: 'Si una cuenta de Shalom Pro puede crear guías con Cobro Seguro', description: SECURE_COLLECTION_DESCRIPTION })
+  secureCollectionNamed(@CurrentKey() key: ApiKeyRecord, @Param('account') account: string) {
+    return this.pro.secureCollection(ownerOf(key), accountOf(account));
+  }
+
   @Post('shipments')
   @HttpCode(HttpStatus.CREATED)
   @Cost(1)
@@ -172,6 +198,9 @@ export class ShalomProController {
       'Shalom Pro la exige cuando el remitente y el destinatario son personas naturales (sin ella responde 400); si uno de los dos tiene RUC no se manda y la respuesta trae `declaration: null`. ' +
       'No necesita guías de remisión: `referralGuides` es opcional. ' +
       'Con varias cuentas conectadas (planes Plataforma y Empresarial), `account` dice con cuál se crea. ' +
+      `\`collectAmount\` (soles, hasta ${SECURE_COLLECTION.maxPen}) activa el Cobro Seguro de Shalom: el destinatario paga ese monto por el producto al recoger y Shalom se lo deposita al titular de la cuenta ` +
+      `en 48 h hábiles, con ${SECURE_COLLECTION.commissionRate * 100}% de comisión. Solo 1 paquete (\`quantity: 1\`) hasta el Paquete L, y la cuenta debe tenerlo aprobado ` +
+      '(GET /pro/account/secure-collection); si no, responde 400 sin registrar nada. ' +
       'Devuelve `orderNumber` + `orderCode` (sirven para POST /track sin gastar captcha), `oseId`, el precio y las rutas del rótulo y del ticket en PDF.',
   })
   @ApiQuery({ name: 'raw', required: false, enum: ['1', '0'], description: 'Incluye la respuesta cruda de Shalom Pro.' })

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { Product } from '../../auth/product.decorator';
-import { SHALOM_DECLARATIONS, SHALOM_PACKAGES, type ShalomDeclaration } from '../shalom/dto/shalom-pro.dto';
+import { SECURE_COLLECTION, SHALOM_DECLARATIONS, SHALOM_PACKAGES, type ShalomDeclaration } from '../shalom/dto/shalom-pro.dto';
 
 /**
  * Herramientas del servidor MCP. Cada una es una llamada a un endpoint REST que ya existe:
@@ -217,6 +217,14 @@ const SHALOM_TOOLS: McpTool[] = [
         .optional()
         .describe(
           `Declaración jurada de lo que se envía; obligatoria si ni el remitente ni el destinatario tienen RUC: ${DECLARATION_KEYS.map((k) => `${k} (${SHALOM_DECLARATIONS[k]})`).join(', ')}.`,
+        ),
+      collectAmount: z
+        .number()
+        .optional()
+        .describe(
+          `Cobro Seguro: lo que el destinatario paga por el producto al recoger, en soles (hasta ${SECURE_COLLECTION.maxPen}, 2 decimales). ` +
+            `Shalom se lo deposita al titular de la cuenta en 48 h hábiles con ${SECURE_COLLECTION.commissionRate * 100}% de comisión. ` +
+            `Solo con quantity 1 y hasta el Paquete L, y si la cuenta lo tiene activado (${SECURE_COLLECTION.activateUrl}). Omítelo si no se cobra el producto.`,
         ),
     }),
     annotations: WRITE,
