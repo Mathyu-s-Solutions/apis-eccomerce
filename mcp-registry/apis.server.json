@@ -1,0 +1,38 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "com.mathyusolutions.apis/mcp",
+  "title": "Mathyu’s APIs: Shalom, Olva y SUNAT (Perú)",
+  "description": "Shalom, Olva y SUNAT en un solo servidor MCP: envíos, guías, facturación y consulta RUC y DNI.",
+  "version": "1.0.0",
+  "websiteUrl": "https://apis.mathyusolutions.com/mcp",
+  "icons": [
+    {
+      "src": "https://apis.mathyusolutions.com/brand/hub/icon.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": [
+        "any"
+      ]
+    },
+    {
+      "src": "https://apis.mathyusolutions.com/brand/hub/icon.png",
+      "mimeType": "image/png",
+      "sizes": [
+        "32x32"
+      ]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://mathyu-apis-vzuxpxsama-rj.a.run.app/v1/mcp",
+      "headers": [
+        {
+          "name": "x-api-key",
+          "description": "API key de Mathyu’s APIs (plan de prueba gratis en https://apis.mathyusolutions.com/register)",
+          "isRequired": true,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}

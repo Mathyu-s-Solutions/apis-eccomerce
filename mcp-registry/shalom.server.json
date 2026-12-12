@@ -1,0 +1,38 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "com.mathyusolutions.shalom/mcp",
+  "title": "Shalom API (Perú)",
+  "description": "Rastrea envíos de Shalom, busca agencias, cotiza y crea guías desde ChatGPT, Claude o Codex.",
+  "version": "1.0.0",
+  "websiteUrl": "https://shalom.mathyusolutions.com/mcp",
+  "icons": [
+    {
+      "src": "https://shalom.mathyusolutions.com/brand/shalom/icon.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": [
+        "any"
+      ]
+    },
+    {
+      "src": "https://shalom.mathyusolutions.com/brand/shalom/icon.png",
+      "mimeType": "image/png",
+      "sizes": [
+        "32x32"
+      ]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://mathyu-apis-vzuxpxsama-rj.a.run.app/v1/shalom/mcp",
+      "headers": [
+        {
+          "name": "x-api-key",
+          "description": "API key de Mathyu’s APIs (plan de prueba gratis en https://apis.mathyusolutions.com/register)",
+          "isRequired": true,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}

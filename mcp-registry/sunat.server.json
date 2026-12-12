@@ -1,0 +1,38 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "com.mathyusolutions.sunat/mcp",
+  "title": "SUNAT API (Perú)",
+  "description": "Emite facturas, boletas y guías electrónicas SUNAT y consulta RUC, DNI y tipo de cambio.",
+  "version": "1.0.0",
+  "websiteUrl": "https://sunat.mathyusolutions.com/mcp",
+  "icons": [
+    {
+      "src": "https://sunat.mathyusolutions.com/brand/sunat/icon.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": [
+        "any"
+      ]
+    },
+    {
+      "src": "https://sunat.mathyusolutions.com/brand/sunat/icon.png",
+      "mimeType": "image/png",
+      "sizes": [
+        "32x32"
+      ]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://mathyu-apis-vzuxpxsama-rj.a.run.app/v1/sunat/mcp",
+      "headers": [
+        {
+          "name": "x-api-key",
+          "description": "API key de Mathyu’s APIs (plan de prueba gratis en https://apis.mathyusolutions.com/register)",
+          "isRequired": true,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}
