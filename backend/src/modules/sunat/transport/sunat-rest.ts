@@ -15,12 +15,20 @@ export type TokenGrant =
 export const SCOPES = {
   sire: 'https://api-sire.sunat.gob.pe',
   contribuyentes: 'https://api.sunat.gob.pe/v1/contribuyente/contribuyentes',
+  /** Consulta de comprobantes (XML, CDR y PDF de los recibidos). */
+  cpe: 'https://api-cpe.sunat.gob.pe',
 } as const;
 
 export interface RestResponse {
   status: number;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   json: any;
+}
+
+/** Respuesta que puede traer un archivo: los bytes tal cual y, si era JSON, el JSON. */
+export interface RestDownload extends RestResponse {
+  bytes: Uint8Array;
+  contentType: string;
 }
 
 /**
@@ -76,11 +84,38 @@ export class SunatRestClient {
     return res;
   }
 
-  private async raw(url: string, init: RequestInit): Promise<RestResponse> {
+  /**
+   * GET autenticado que puede devolver un archivo: SUNAT lo manda en base64
+   * dentro de un JSON o, a veces, en binario. Devuelve los bytes y el JSON si lo era.
+   */
+  async download(grant: TokenGrant, url: string): Promise<RestDownload> {
+    const token = await this.token(grant);
+    const res = await this.raw(url, { method: 'GET', headers: { authorization: `Bearer ${token}`, accept: 'application/json, */*' } }, true);
+    if (res.status === 401) this.tokens.clear();
+    return res as RestDownload;
+  }
+
+  private async raw(url: string, init: RequestInit): Promise<RestResponse>;
+  private async raw(url: string, init: RequestInit, binary: true): Promise<RestDownload>;
+  private async raw(url: string, init: RequestInit, binary = false): Promise<RestResponse | RestDownload> {
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), this.timeoutMs);
     try {
       const res = await this.fetch(url, { ...init, signal: ac.signal });
+      if (binary) {
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        const contentType = res.headers?.get('content-type') ?? '';
+        let json;
+        // Solo se intenta leer como JSON lo que no es claramente un archivo.
+        if (/json|text/i.test(contentType) || (!contentType && bytes[0] === 0x7b)) {
+          try {
+            json = JSON.parse(new TextDecoder().decode(bytes));
+          } catch {
+            json = undefined;
+          }
+        }
+        return { status: res.status, json, bytes, contentType };
+      }
       const text = await res.text();
       let json;
       try {
