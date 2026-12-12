@@ -66,3 +66,65 @@ export const SireQuerySchema = z.object({
   refresh: z.enum(['1', '0', 'true', 'false']).optional().transform((v) => v === '1' || v === 'true'),
 });
 export type SireQueryDto = z.infer<typeof SireQuerySchema>;
+
+/** Archivos que se pueden pedir de un comprobante recibido. */
+export const PURCHASE_FILE_KINDS = ['xml', 'cdr', 'pdf'] as const;
+export type PurchaseFileKind = (typeof PURCHASE_FILE_KINDS)[number];
+/** Comprobantes por llamada a la descarga de compras (cada uno son 2 o 3 pedidos a SUNAT). */
+export const MAX_PURCHASE_FILES = 50;
+
+const fileKinds = z
+  .union([z.array(z.string()), z.string()])
+  .optional()
+  .transform((v, ctx) => {
+    const list = (Array.isArray(v) ? v : (v ?? '').split(','))
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    if (!list.length) return [...PURCHASE_FILE_KINDS];
+    const bad = list.filter((s) => !(PURCHASE_FILE_KINDS as readonly string[]).includes(s));
+    if (bad.length) {
+      ctx.addIssue({ code: 'custom', message: `archivos acepta ${PURCHASE_FILE_KINDS.join(', ')} (recibió ${bad.join(', ')})` });
+      return z.NEVER;
+    }
+    return [...new Set(list)] as PurchaseFileKind[];
+  });
+const fileFormat = z.enum(['json', 'zip'], { error: 'formato debe ser json o zip' }).default('json');
+
+/** Un comprobante recibido: RUC del proveedor, tipo, serie y número. */
+const purchaseDoc = z
+  .object({
+    ruc_emisor: z.string({ error: 'ruc_emisor es requerido' }).trim().refine(isValidRuc, 'ruc_emisor no es un RUC válido'),
+    documento: z.string().trim().optional(),
+    tipo_documento: z.string().trim().optional(),
+    serie: z.string({ error: 'serie es requerido' }).trim().toUpperCase().regex(/^[A-Z0-9]{1,4}$/, 'serie tiene hasta 4 caracteres'),
+    numero: z.union([z.number().int().positive(), z.string().trim().regex(/^\d{1,8}$/)], { error: 'numero debe ser un entero' }).transform(Number),
+  })
+  .transform((d, ctx) => {
+    const raw = (d.tipo_documento ?? d.documento ?? '').trim();
+    const code = VALIDITY_TYPES[raw.toLowerCase()] ?? (/^[0-9A-Z]{2}$/i.test(raw) ? raw.toUpperCase() : null);
+    if (!code) {
+      ctx.addIssue({ code: 'custom', path: ['documento'], message: 'documento debe ser factura, boleta, nota_credito, nota_debito (o su código: 01, 03, 07, 08)' });
+      return z.NEVER;
+    }
+    return { ruc: d.ruc_emisor, type: code, series: d.serie, number: d.numero };
+  });
+export type PurchaseDocDto = z.infer<typeof purchaseDoc>;
+
+/** POST /sunat/rce/files: lista de comprobantes recibidos. */
+export const PurchaseFilesSchema = z.object({
+  comprobantes: z
+    .array(purchaseDoc, { error: 'comprobantes debe ser una lista' })
+    .min(1, 'comprobantes no puede estar vacío')
+    .max(MAX_PURCHASE_FILES, `comprobantes acepta hasta ${MAX_PURCHASE_FILES} por llamada`),
+  archivos: fileKinds,
+  formato: fileFormat,
+});
+export type PurchaseFilesDto = z.infer<typeof PurchaseFilesSchema>;
+
+/** GET /sunat/rce/files: los comprobantes de una página del reporte de compras del SIRE. */
+export const PurchaseFilesQuerySchema = SireQuerySchema.extend({
+  per_page: z.coerce.number().int().min(1).max(MAX_PURCHASE_FILES).default(20),
+  archivos: fileKinds,
+  formato: fileFormat,
+});
+export type PurchaseFilesQueryDto = z.infer<typeof PurchaseFilesQuerySchema>;

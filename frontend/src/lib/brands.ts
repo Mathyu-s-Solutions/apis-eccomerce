@@ -450,7 +450,7 @@ Retry-After: 900
       { icon: 'FileText', title: 'Comprobantes electrónicos', description: 'Factura, boleta, notas de crédito y débito: XML UBL 2.1 firmado, enviado a SUNAT y con su CDR. Crédito, detracción, anticipos, exportación, gratuitas y descuentos.' },
       { icon: 'Truck', title: 'Guías de remisión', description: 'Guía de remitente (transporte público o privado) y de transportista, por la API REST de SUNAT.' },
       { icon: 'FileCheck2', title: 'XML, CDR y PDF', description: 'Enlaces al XML firmado, la constancia de SUNAT y el PDF en A4 o ticket de 80 mm, con QR.' },
-      { icon: 'Search', title: 'Consultas', description: 'RUC y DNI desde el padrón de SUNAT, validez de cualquier comprobante, tipo de cambio SBS y reportes SIRE de compras y ventas.' },
+      { icon: 'Search', title: 'Consultas', description: 'RUC y DNI desde el padrón de SUNAT, validez de cualquier comprobante, tipo de cambio SBS, reportes SIRE de compras y ventas, y el XML y PDF de tus compras.' },
       { icon: 'Gauge', title: 'Pruebas sin costo', description: 'Tu empresa empieza en beta: emite contra SUNAT beta sin certificado ni cuota. Pasas a producción cuando subes tu certificado.' },
       { icon: 'ShieldCheck', title: 'Compatible con apisunat.pe', description: 'El mismo JSON de entrada y de respuesta: para migrar cambias la URL y la key.' },
     ],
@@ -491,6 +491,15 @@ Retry-After: 900
           { method: 'GET', path: '/rvie', summary: 'SIRE: ventas del periodo (?period=AAAAMM)', cost: '1 consulta' },
           { method: 'GET', path: '/exchange-rate', summary: 'Tipo de cambio SBS (?date=AAAA-MM-DD)', cost: 'gratis' },
           { method: 'GET', path: '/catalogs', summary: 'Catálogos de SUNAT que usa la API', cost: 'gratis' },
+        ],
+      },
+      {
+        title: 'Archivos de tus compras (experimental)',
+        description:
+          'XML, CDR y PDF de las facturas, boletas y notas que te emitieron, tal como los tiene SUNAT: hasta 50 por llamada, en JSON (base64) o en un ZIP. Usa las credenciales de API y el usuario SOL de tu empresa, y solo funciona si SUNAT les habilitó la consulta de comprobantes. Se cobra solo lo que trae archivos.',
+        endpoints: [
+          { method: 'POST', path: '/rce/files', summary: 'Por lista: RUC del proveedor, tipo, serie y número', cost: '1 por comprobante' },
+          { method: 'GET', path: '/rce/files', summary: 'Por periodo del SIRE (?period=AAAAMM&page=1)', cost: '1 por comprobante' },
         ],
       },
       mcpDocs('SUNAT'),

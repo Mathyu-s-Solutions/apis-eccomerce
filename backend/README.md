@@ -74,6 +74,7 @@ Todas las rutas bajo `/v1` requieren la cabecera `x-api-key`.
 | SUNAT | `GET /v1/sunat/ruc/:ruc`, `/dni/:dni`, `/exchange-rate`, `/catalogs` | ✅ padrón reducido (`PADRON_URL`) y BCRP |
 | SUNAT | `POST /v1/sunat/cpe/validez` | ✅ consulta integrada oficial (credenciales de API de la empresa) |
 | SUNAT | `GET /v1/sunat/rce`, `/rvie` (`?period=AAAAMM`) | ✅ propuestas del SIRE (credenciales de API + usuario SOL); sin probar con una cuenta real |
+| SUNAT | `POST /v1/sunat/rce/files` (hasta 50), `GET /v1/sunat/rce/files?period=AAAAMM` | 🧪 XML, CDR y PDF de las compras desde la consulta de comprobantes de SUNAT (no publicada); sin probar con una cuenta real |
 | Portal | `/v1/internal/portal/sunat/*` (sin Swagger) | ✅ panel de empresas del portal (`PORTAL_API_SECRET`) |
 | SUNAT | `GET /v1/sunat/files/:token/:archivo` (sin key) | ✅ XML firmado, CDR y PDF (A4 y ticket) |
 | Auth | `GET /v1/validate` | ✅ valida key y cuota |
@@ -163,6 +164,9 @@ qué día es la cotización).
 **Cuota:** los comprobantes de producción cuestan 1 (bajas y resúmenes también);
 `/status`, `/documents`, `/catalogs` y `/exchange-rate` son gratis; `/ruc` y
 `/dni` van incluidos en los planes de pago y cuestan 1 en el plan gratis.
+La descarga de compras (`/rce/files`) cuesta 1 por comprobante que trae archivos,
+en todos los planes: se reserva uno por comprobante pedido y se devuelve lo que
+quedó en `no_encontrado`, `no_disponible`, `error` o `pendiente`.
 
 **Validez y SIRE:** `/cpe/validez` usa la [consulta integrada](https://cpe.sunat.gob.pe/sites/default/files/inline-files/Manual-de-Consulta-Integrada-de-Comprobante-de-Pago-por-ServicioWEB_v2_0.pdf)
 de SUNAT (token `clientesextranet`, `client_credentials`). `/rce` y `/rvie` leen la
@@ -176,11 +180,28 @@ hay forma de probarlos sin las credenciales de un contribuyente.
 `/v1/internal/portal/sunat/*` con `PORTAL_API_SECRET` y el usuario de la sesión,
 y la API cifra todo con `SUNAT_SECRETS_KEY`.
 
+**XML, CDR y PDF de las compras (experimental):** SUNAT no publica un servicio
+para bajar los archivos de los comprobantes recibidos (el manual del SIRE solo
+tiene propuestas y reportes). `/rce/files` usa el que hay detrás de "Consulta de
+comprobantes" del Menú SOL: `GET https://api-cpe.sunat.gob.pe/v1/contribuyente/consultacpe/comprobantes/{ruc}-{tipo}-{serie}-{numero}-2/{archivo}`
+(`2` = receptor; archivo `02` XML, que llega en un ZIP a veces con el CDR, `03`
+CDR y `01` PDF; las notas usan `F7`, `B7`, `F8`, `B8` según la serie). El token
+es el de `clientessol` con `scope=https://api-cpe.sunat.gob.pe` y las credenciales
+de API + usuario SOL de la empresa, y solo sirve si SUNAT incluyó
+`/v1/contribuyente/consultacpe` en el `aud` de esas credenciales: a unas sí y a
+otras no, sin forma publicada de pedirlo (si no, 401/403 y la API responde 422 con
+`token_incluye_consulta_de_comprobantes`). Responde 500 al azar en una parte de las
+llamadas: se reintenta 3 veces. Va de a 3 comprobantes a la vez, con 100 s por
+llamada (lo que no alcanza vuelve `pendiente`) y 4 llamadas por minuto por key.
+Solo facturas, boletas y sus notas electrónicas; el PDF es el que genera SUNAT y
+no se arma uno propio si falta. Todo esto sale de clientes de código abierto y
+proveedores que lo usan: falta probarlo con las credenciales de un contribuyente.
+
 **Lo que no tiene API oficial (y apisunat.pe ofrece igual):** el detalle por ítem
-de comprobantes de terceros y la descarga de sus XML, y los recibos por honorarios
-recibidos. Solo están en la web de SOL (habría que automatizar el portal con la
-clave SOL del cliente): quedan fuera por ahora. De la "plataforma de confirmación
-de RHE y FE" SUNAT solo publica la carga de proveedores habituales.
+de comprobantes de terceros y los recibos por honorarios recibidos. Solo están en
+la web de SOL (habría que automatizar el portal con la clave SOL del cliente):
+quedan fuera por ahora. De la "plataforma de confirmación de RHE y FE" SUNAT solo
+publica la carga de proveedores habituales.
 
 ### Agencias y ubicaciones
 

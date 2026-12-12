@@ -425,7 +425,7 @@ function Credentials({ company, onChanged }: { company: Company; onChanged: () =
         >
           <p className="text-sm font-medium">Credenciales de API</p>
           <Status ok={!!company.api_client_id && company.tiene_api_client_secret}>
-            {company.tiene_api_client_secret ? 'Cargadas' : 'Opcional: guías, SIRE y validez'}
+            {company.tiene_api_client_secret ? 'Cargadas' : 'Opcional: guías, SIRE, validez y archivos de compras'}
           </Status>
           <Input placeholder="client_id" value={apiCred.id} onChange={(e) => setApiCred({ ...apiCred, id: e.target.value })} required />
           <Input type="password" placeholder={company.tiene_api_client_secret ? 'client_secret (vacío = no cambiar)' : 'client_secret'} value={apiCred.secret} onChange={(e) => setApiCred({ ...apiCred, secret: e.target.value })} autoComplete="new-password" />
