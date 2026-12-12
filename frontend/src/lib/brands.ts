@@ -184,10 +184,11 @@ export const BRANDS: Record<BrandId, Brand> = {
         title: 'Rastreo',
         description: 'Sigue un envío de Shalom por número de guía y clave.',
         notes: [
-          'Desde el 30-nov-2026 Shalom pide iniciar sesión para rastrear y rechaza a ratos las consultas automáticas a su rastreo público. Mientras pase, las guías que creaste con POST /v1/shalom/shipments se siguen rastreando con la cuenta de Shalom Pro que las creó.',
-          'Esas respuestas traen "source": "shalom-pro" y solo la etapa actual: registrada (aún no se deja en la agencia), en origen, en tránsito, en destino, en reparto o entregada. No traen la hora de cada movimiento. Lo mismo para las guías que vigilas con POST /tracking/subscriptions: el aviso llega cuando cambia la etapa.',
+          'Rastrea cualquier guía de Shalom con su número y clave, aunque no la hayas creado con la API: desde el 30-nov-2026 Shalom pide iniciar sesión para rastrear y la API lo hace por su lado. La respuesta trae cada movimiento con su fecha y hora.',
+          'Las guías que creaste con POST /v1/shalom/shipments se consultan primero con la cuenta de Shalom Pro que las creó. Esas respuestas traen "source": "shalom-pro" y solo la etapa actual: registrada (aún no se deja en la agencia), en origen, en tránsito, en destino, en reparto o entregada. No traen la hora de cada movimiento. Lo mismo para esas guías cuando las vigilas con POST /tracking/subscriptions: el aviso llega cuando cambia la etapa.',
           'La cuenta que creó la guía tiene que seguir conectada. Si cambias la cuenta conectada antes de cada guía, las guías de las cuentas anteriores ya no se pueden rastrear así: con el plan Plataforma conecta una cuenta por negocio (PUT /pro/accounts/{account}) y todas sus guías quedan rastreables.',
-          'Las guías que no creaste con la API dependen del rastreo público de Shalom: mientras lo bloquee, responden 503 con Retry-After y detail.reason (abajo, en "Respuestas y errores").',
+          'POST /track/status (por ose_id) es para las guías que creaste con la API. Las demás, rastréalas por número y clave con POST /track.',
+          'Si Shalom frena por un momento las consultas automáticas, la respuesta es 503 con Retry-After y detail.reason (abajo, en "Respuestas y errores"), y esa consulta no gasta cuota.',
         ],
         endpoints: [
           { method: 'POST', path: '/track', summary: 'Rastrea por número de guía y clave', cost: '1 consulta' },
@@ -250,8 +251,8 @@ export const BRANDS: Record<BrandId, Brand> = {
         {
           status: 503,
           reason: 'not_created_with_api',
-          meaning: 'Shalom está bloqueando su rastreo público y la guía no se creó con POST /shipments desde tu cuenta (o la API key no es de una cuenta del panel).',
-          action: 'Reintenta después de Retry-After. Las guías que crees con POST /shipments se rastrean aunque Shalom bloquee.',
+          meaning: 'Shalom rechazó la consulta en este momento y la guía no se creó con POST /shipments desde tu cuenta (o la API key no es de una cuenta del panel), así que no hay otra forma de leerla ahora.',
+          action: 'Reintenta después de Retry-After (no gasta cuota). Las guías que crees con POST /shipments se rastrean con tu cuenta de Shalom Pro aunque Shalom frene las consultas.',
         },
         {
           status: 503,

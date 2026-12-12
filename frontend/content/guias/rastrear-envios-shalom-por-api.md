@@ -3,7 +3,7 @@ title: "Rastrear envío Shalom API: guía para tu tienda online"
 description: "Rastrear envío Shalom API: consulta una guía por número y clave, muestra su estado en tu tienda y procesa hasta 20 guías por lote."
 site: "shalom"
 date: "2026-12-07"
-updated: "2026-12-07"
+updated: "2026-12-12"
 keywords: ["rastrear envío Shalom API","consultar guía Shalom por número y clave","integrar rastreo Shalom en ecommerce","rastrear varias guías Shalom","estados de envío Shalom"]
 draft: false
 ---
@@ -57,13 +57,13 @@ Los planes con consultas ilimitadas están sujetos a uso razonable. La informaci
 
 Para un envío registrado por tu integración, la API ofrece `POST /v1/shalom/track/status`, que consulta el estado usando el `ose_id` y es gratis. El producto no proporciona aquí el cuerpo exacto de esa solicitud ni el formato completo de su respuesta, así que verifica esos detalles en la documentación antes de implementarla. No confundas el `ose_id` con el número de guía: son identificadores usados en consultas distintas.
 
-En este caso, el rastreo usa la cuenta de Shalom Pro que creó la guía. Esa cuenta tiene que seguir conectada. Si vas cambiando la cuenta conectada antes de crear cada envío, las guías asociadas a cuentas anteriores dejan de poder rastrearse de esa manera. El plan Plataforma permite conectar cuentas por negocio y elegir la correspondiente al crear la guía. No necesitas usar esta función para rastrear una guía individual ajena a tu integración; las guías que no creó la API dependen del rastreo público de Shalom.
+En este caso, el rastreo usa la cuenta de Shalom Pro que creó la guía. Esa cuenta tiene que seguir conectada. Si vas cambiando la cuenta conectada antes de crear cada envío, las guías asociadas a cuentas anteriores dejan de poder rastrearse de esa manera. El plan Plataforma permite conectar cuentas por negocio y elegir la correspondiente al crear la guía. Para una guía que no creó tu integración no uses el `ose_id`: rastréala por número y clave con `POST /v1/shalom/track`.
 
 ## Errores y disponibilidad
 
-Desde el 30 de noviembre de 2026, Shalom pide iniciar sesión para rastrear y, por momentos, rechaza consultas automáticas al rastreo público. Mientras ocurra, las guías que no creaste con la API pueden responder `503` e incluir `Retry-After` y `detail.reason`. Si recibes esa respuesta, respeta el tiempo indicado antes de intentar de nuevo y muestra un mensaje de actualización temporalmente no disponible.
+Desde el 30 de noviembre de 2026, Shalom pide iniciar sesión para rastrear. La API inicia sesión por su lado, así que puedes rastrear cualquier guía con su número y clave, aunque no la haya creado tu integración. Si Shalom frena por un momento las consultas automáticas, la respuesta es `503` con `Retry-After` y `detail.reason`, y esa consulta no se descuenta de tu cuota. Si recibes esa respuesta, respeta el tiempo indicado antes de intentar de nuevo y muestra un mensaje de actualización temporalmente no disponible.
 
-Las guías creadas por la API se siguen consultando con la cuenta de Shalom Pro que las creó. En esos resultados aparece `source: "shalom-pro"` y solo se informa la etapa actual, sin hora de cada movimiento. No prometas que cualquier guía pública estará disponible de inmediato: la respuesta puede depender del acceso al rastreo público de Shalom.
+Las guías creadas por la API se consultan primero con la cuenta de Shalom Pro que las creó. En esos resultados aparece `source: "shalom-pro"` y solo se informa la etapa actual, sin hora de cada movimiento. Las demás guías traen cada movimiento con su fecha y hora.
 
 Shalom API es un servicio de Mathyu's Solutions y no está afiliado a Shalom Empresarial. Para información sobre un envío o el servicio de transporte, consulta los canales oficiales de Shalom. La API facilita la integración técnica; no convierte a tu tienda ni a Mathyu's Solutions en Shalom.
 
@@ -85,11 +85,11 @@ Hasta 20 en `POST /v1/shalom/track/batch`. Cada guía consume una consulta de la
 
 ### ¿La API muestra la hora de cada movimiento?
 
-Para guías consultadas mediante la cuenta de Shalom Pro que las creó, no: se informa la etapa actual, sin la hora de cada movimiento.
+Sí, en las guías que se rastrean por número y clave. En las que creaste con la API, que se consultan con la cuenta de Shalom Pro que las creó, no: se informa la etapa actual, sin la hora de cada movimiento.
 
 ### ¿Qué hago si recibo un 503?
 
-En guías que dependen del rastreo público, puede indicar que Shalom está rechazando temporalmente consultas automáticas. Respeta `Retry-After` si viene en la respuesta y vuelve a intentar después.
+Indica que Shalom está frenando por un momento las consultas automáticas. Respeta `Retry-After` y vuelve a intentar después; esa consulta no gasta cuota.
 
 ### ¿Puedo evitar consultar la API cada vez que el cliente abre su pedido?
 
