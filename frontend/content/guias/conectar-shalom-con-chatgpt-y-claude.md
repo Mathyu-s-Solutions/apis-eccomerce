@@ -3,7 +3,7 @@ title: "Shalom MCP: conecta Shalom con ChatGPT, Claude y Codex"
 description: "Shalom MCP conecta Shalom con ChatGPT, Claude o Codex para rastrear guías, buscar agencias y cotizar desde una conversación, sin instalar un servidor."
 site: "shalom"
 date: "2026-12-08"
-updated: "2026-12-08"
+updated: "2026-12-12"
 keywords: ["Shalom MCP","conectar Shalom con ChatGPT","Shalom API Claude","MCP Shalom Codex","rastrear guías Shalom con IA"]
 draft: false
 ---
@@ -85,7 +85,7 @@ Empieza con acciones de consulta. Pide una búsqueda de agencias, una cotizació
 
 Antes de pedir que cree una guía, confirma con la IA los datos de origen y destino, el tamaño del paquete y la información del destinatario. Pídele que te muestre lo que va a registrar y verifica esos datos antes de dar la instrucción final. Crear la guía no es una simulación: el endpoint registra un envío con la cuenta de Shalom Pro conectada. La cotización de una guía, en cambio, permite consultar el flete sin crearla.
 
-Ten en cuenta una limitación importante del rastreo. Desde el 30 de noviembre de 2026, Shalom pide iniciar sesión y a veces rechaza consultas automáticas al rastreo público. Las guías creadas con `POST /v1/shalom/shipments` pueden seguir rastreándose con la cuenta de Shalom Pro que las creó, pero esa cuenta debe permanecer conectada. En ese caso, la respuesta muestra la etapa actual, no la hora de cada movimiento. Las guías que no creaste con la API dependen del rastreo público de Shalom; si está bloqueado, la consulta puede responder con un error 503.
+Ten en cuenta cómo funciona el rastreo. Desde el 30 de noviembre de 2026, Shalom pide iniciar sesión para rastrear, y la API lo hace por su lado: puedes rastrear cualquier guía con su número y clave, aunque no la hayas creado con la API. Las guías creadas con `POST /v1/shalom/shipments` se consultan primero con la cuenta de Shalom Pro que las creó, que debe seguir conectada; en ese caso, la respuesta muestra la etapa actual, no la hora de cada movimiento. Si Shalom frena por un momento las consultas automáticas, la consulta puede responder con un error 503 que indica cuándo reintentar.
 
 La API tiene un plan de prueba gratuito de 20 consultas al mes. El plan Básico cuesta S/ 25 al mes e incluye consultas ilimitadas con uso razonable; para Shalom, el límite indicado es 60 rastreos o cotizaciones por minuto. Revisa los [precios](/pricing) antes de elegir un plan, porque las funciones disponibles para crear guías dependen del plan y de la cuenta de Shalom Pro conectada.
 
@@ -105,4 +105,4 @@ Sí, si tienes conectada una cuenta de Shalom Pro y solicitas la creación. Es u
 
 ### ¿Por qué una guía puede no aparecer en el rastreo?
 
-Las guías creadas con la API se rastrean con la cuenta de Shalom Pro que las creó, que debe seguir conectada. Las demás dependen del rastreo público de Shalom, que puede rechazar consultas automáticas; revisa el estado del servicio y vuelve a intentar más tarde.
+Lo más común es que el número de guía o la clave no coincidan: revisa los dos. Si la guía se creó con la API, la cuenta de Shalom Pro que la creó debe seguir conectada. Si Shalom está frenando las consultas automáticas, la respuesta es un 503 temporal; revisa el estado del servicio y vuelve a intentar más tarde.
