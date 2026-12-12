@@ -542,6 +542,8 @@ export interface HubSite {
   heroSubtitle: string;
   hosts: string[];
   theme: BrandTheme;
+  /** Título y descripción para buscadores (si no, salen del nombre y del subtítulo). */
+  seo?: { title: string; description: string };
 }
 
 export type SiteId = BrandId | 'hub';
@@ -551,9 +553,16 @@ export const HUB: HubSite = {
   id: 'hub',
   name: "Mathyu's APIs",
   tagline: 'Envíos y facturación para tu ecommerce en Perú',
-  heroTitle: 'Las APIs de tu ecommerce, en una sola cuenta',
+  heroTitle: 'Las APIs de Perú para tu ecommerce, en una sola cuenta',
   heroSubtitle:
     'Shalom, Olva y SUNAT con un solo registro, un solo panel y pagos con Yape o Plin. Pagas solo por las APIs que usas.',
+  // "APIs Perú" describe lo que es (APIs de Perú), seguido de la marca propia: no se usa como nombre,
+  // porque APIsPERU y apisperu.pe son marcas de otros.
+  seo: {
+    title: "APIs Perú para ecommerce: Shalom, Olva y SUNAT | Mathyu's APIs",
+    description:
+      'APIs de Perú para tu tienda online: rastreo y guías de Shalom y Olva, facturación electrónica SUNAT y consulta RUC y DNI. Una sola cuenta, pagos con Yape o Plin. Prueba gratis.',
+  },
   // La raíz mathyusolutions.com es otro sitio: la central (y el panel) va en su subdominio.
   hosts: ['apis.mathyusolutions.com'],
   theme: {

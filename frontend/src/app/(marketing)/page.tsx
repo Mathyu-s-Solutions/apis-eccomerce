@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { getSite } from '@/lib/brand-server';
 import { HUB, type Site } from '@/lib/brands';
-import { faqLd, landingFaq } from '@/lib/faq';
+import { faqLd, hubFaq, landingFaq } from '@/lib/faq';
 import { PLANS, shownPlans } from '@/lib/plans';
 import { jsonLd, pageMetadata, requestOrigin } from '@/lib/seo';
 import { HubLanding } from '@/components/landing/hub-landing';
@@ -11,8 +11,7 @@ import { SunatLanding } from '@/components/landing/sunat-landing';
 
 export async function generateMetadata(): Promise<Metadata> {
   const site = await getSite();
-  const seo = site.id === 'hub' ? undefined : site.seo;
-  return pageMetadata(site, { absoluteTitle: seo?.title, description: seo?.description ?? site.heroSubtitle, path: '/' });
+  return pageMetadata(site, { absoluteTitle: site.seo?.title, description: site.seo?.description ?? site.heroSubtitle, path: '/' });
 }
 
 /**
@@ -24,7 +23,11 @@ function structuredData(site: Site, origin: string) {
   if (site.id === 'hub') {
     return {
       '@context': 'https://schema.org',
-      '@graph': [organization, { '@type': 'WebSite', name: HUB.name, url: origin, inLanguage: 'es-PE', description: HUB.heroSubtitle }],
+      '@graph': [
+        organization,
+        { '@type': 'WebSite', name: HUB.name, url: origin, inLanguage: 'es-PE', description: HUB.seo?.description ?? HUB.heroSubtitle },
+        faqLd(hubFaq()),
+      ],
     };
   }
   const paid = PLANS[site.id].filter((p) => p.pricedPen > 0).map((p) => p.pricedPen);

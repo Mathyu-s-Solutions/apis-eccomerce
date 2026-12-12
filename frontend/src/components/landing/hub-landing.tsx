@@ -1,6 +1,7 @@
 import Link from 'next/link';
-import { ArrowRight, Check, CreditCard, KeyRound, UserRound } from 'lucide-react';
+import { ArrowRight, Check, ChevronDown, CreditCard, KeyRound, UserRound } from 'lucide-react';
 import { BRAND_IDS, BRANDS, HUB, type BrandId } from '@/lib/brands';
+import { hubFaq } from '@/lib/faq';
 import { BUNDLES, PLANS } from '@/lib/plans';
 import { panelHref } from '@/lib/urls';
 import { cn, formatSoles } from '@/lib/utils';
@@ -186,6 +187,28 @@ export function HubLanding() {
               </span>
             </div>
           </Reveal>
+        </div>
+      </section>
+
+      <section id="preguntas" className="bg-[var(--section)] py-24">
+        <div className={cn(container, 'flex flex-col gap-10')}>
+          <Reveal>
+            <div className="flex max-w-2xl flex-col gap-3.5">
+              <span className="text-[15px] font-bold text-[var(--accent)]">Preguntas frecuentes</span>
+              <h2 className={heading}>APIs de Perú para tu ecommerce</h2>
+            </div>
+          </Reveal>
+          <div className="flex flex-col divide-y divide-[var(--border)] border-y border-[var(--border)]">
+            {hubFaq().map((item, i) => (
+              <details key={item.q} className="group py-5" open={i === 0}>
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-6 text-lg font-bold [&::-webkit-details-marker]:hidden">
+                  <h3>{item.q}</h3>
+                  <ChevronDown size={22} aria-hidden className="shrink-0 text-[var(--accent)] transition-transform group-open:rotate-180" />
+                </summary>
+                <p className="mt-3 max-w-3xl text-[17px] leading-relaxed text-[var(--muted)]">{item.a}</p>
+              </details>
+            ))}
+          </div>
         </div>
       </section>
 

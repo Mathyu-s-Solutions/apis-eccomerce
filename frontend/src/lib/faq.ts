@@ -78,6 +78,34 @@ export function landingFaq(brand: Brand): FaqItem[] {
   return what ? [what, pricingAnswer(brand.id), ...rest] : [pricingAnswer(brand.id)];
 }
 
+/** Precio de pago más bajo de una API ("desde S/ 20"). */
+const fromPrice = (id: BrandId) => Math.min(...PLANS[id].filter((p) => p.pricedPen > 0).map((p) => p.pricedPen));
+
+/**
+ * Preguntas de la portada central (apis.mathyusolutions.com), para quien busca "APIs Perú":
+ * qué APIs hay, cuánto cuestan, si van con la IA y si son oficiales. Los precios salen de los planes.
+ */
+export function hubFaq(): FaqItem[] {
+  return [
+    {
+      q: '¿Qué APIs de Perú ofrece Mathyu’s APIs?',
+      a: 'Tres APIs REST para tu ecommerce: Shalom (rastreo de guías, más de 550 agencias, cotización, guías con tu cuenta de Shalom Pro y webhooks), Olva Courier (rastreo de hasta 50 guías por consulta, oficinas, ubigeos, cotización y registro de envíos) y SUNAT (facturas, boletas, notas y guías de remisión electrónicas, bajas, consulta RUC y DNI, tipo de cambio SBS y SIRE). Todas se manejan con una sola cuenta.',
+    },
+    {
+      q: '¿Cuánto cuestan las APIs?',
+      a: `Cada API tiene un plan de prueba gratis, sin tarjeta. Los planes de pago van desde S/ ${fromPrice('shalom')} al mes en Shalom, S/ ${fromPrice('olva')} en Olva y S/ ${fromPrice('sunat')} en SUNAT, y pagas solo por las que usas, con Yape o Plin.`,
+    },
+    {
+      q: '¿Puedo usarlas desde ChatGPT, Claude o Codex?',
+      a: 'Sí. Cada API tiene su servidor MCP: lo conectas a ChatGPT, Claude, Codex, Cursor o VS Code y le pides a la IA que rastree un envío, cree una guía o emita una boleta.',
+    },
+    {
+      q: '¿Son APIs oficiales de Shalom, Olva o la SUNAT?',
+      a: 'No. Son APIs propias de Mathyu’s Solutions, una empresa peruana de software, y no están afiliadas a Shalom, Olva Courier ni la SUNAT. Los comprobantes se envían a la SUNAT con las credenciales de tu propia empresa.',
+    },
+  ];
+}
+
 /** FAQPage de schema.org con las mismas preguntas que se ven en la página. */
 export function faqLd(items: FaqItem[]) {
   return {
