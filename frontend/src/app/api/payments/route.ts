@@ -88,7 +88,7 @@ export async function POST(request: Request) {
 
   // Subir a R2 si está configurado; si falla, guardar en la BD (fallback).
   let proofKey: string | null = null;
-  let proofData = bytes;
+  const proofData = bytes;
   if (r2Configured()) {
     // Creamos el registro primero para tener el id como clave en R2.
     const draft = await prisma.payment.create({
