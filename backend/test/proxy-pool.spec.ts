@@ -1,7 +1,7 @@
 import net from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '../src/config/configuration';
-import { checkProxy, PRECHECK_MS, type ProxyCheck, RECHECK_MS, ShalomProxyPool } from '../src/modules/shalom/proxy-pool';
+import { checkProxy, FALLBACK_TRIES, PRECHECK_MS, type ProxyCheck, RECHECK_MS, ShalomProxyPool } from '../src/modules/shalom/proxy-pool';
 
 const DI = 'http://di_user:di_pass@gw.dataimpulse.test:823';
 const GEO = 'http://geo_user:geo_pass@us.proxy.geonode.test:10000';
@@ -154,6 +154,24 @@ describe('ShalomProxyPool', () => {
     expect(await p.tick()).toEqual({ primary: false, retired: true, fallback: true });
     expect(check).toHaveBeenCalledTimes(3);
     expect(check.mock.calls[2][0]).toBe(GEO);
+  });
+
+  it('tick: una salida mala del respaldo (470 Target Not Resolved) no avisa si otra sesión responde', async () => {
+    const notResolved: ProxyCheck = { ok: false, status: 470, reason: '470 Target Not Resolved' };
+    const { p, check, mailer } = pool(BOTH, [notResolved, { ok: true, status: 200 }], { retiredRow: true });
+    expect(await p.tick()).toEqual({ primary: false, retired: true, fallback: true });
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(check.mock.calls.every(([url]) => url === GEO)).toBe(true);
+    expect(mailer.send).not.toHaveBeenCalled();
+  });
+
+  it(`tick: avisa solo si fallan ${FALLBACK_TRIES} sesiones seguidas del respaldo`, async () => {
+    const notResolved: ProxyCheck = { ok: false, status: 470, reason: '470 Target Not Resolved' };
+    const { p, check, mailer } = pool(BOTH, Array.from({ length: FALLBACK_TRIES }, () => notResolved), { retiredRow: true });
+    expect(await p.tick()).toEqual({ primary: false, retired: true, fallback: false });
+    expect(check).toHaveBeenCalledTimes(FALLBACK_TRIES);
+    expect(mailer.send).toHaveBeenCalledTimes(1);
+    expect(mailer.send.mock.calls[0]).toEqual([expect.objectContaining({ subject: expect.stringMatching(/ningún proxy/) })]);
   });
 
   it('chequeos simultáneos se juntan en uno', async () => {

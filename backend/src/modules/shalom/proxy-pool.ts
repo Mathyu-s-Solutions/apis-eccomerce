@@ -24,6 +24,12 @@ export const PRECHECK_MS = 2 * 60_000;
 const LOAD_TIMEOUT_MS = 5_000;
 const CHECK_TIMEOUT_MS = 8_000;
 const CHECK_TARGET = 'shalom.com.pe:443';
+/**
+ * Cuántas sesiones distintas (otra IP residencial cada una) se prueban en el respaldo antes de avisar
+ * que no da servicio: una salida suelta mala (Geonode "470 Target Not Resolved": ese equipo no resolvió
+ * el DNS) no es una caída.
+ */
+export const FALLBACK_TRIES = 3;
 
 /**
  * Prueba un proxy con un CONNECT y lee solo la línea de estado: 200 = da servicio; otra = lo rechaza
@@ -197,12 +203,26 @@ export class ShalomProxyPool {
     if (!this.primary || !fallback) return null;
     await this.load();
     if (await this.checkPrimary()) return { primary: true };
-    const r = await this.check(fallback.url, fallback.sticky).catch((err): ProxyCheck => ({ ok: false, reason: String(err) }));
+    const r = await this.checkFallback(fallback);
     if (!r.ok) {
       this.logger.error(`Ni el proxy principal ni el de respaldo dan servicio (respaldo: ${r.reason}).`);
       await this.alert('down', r.reason, `shalom-proxy-down:${new Date().toISOString().slice(0, 10)}`);
     }
     return { primary: false, ...(this.retired ? { retired: true as const } : {}), fallback: r.ok };
+  }
+
+  /**
+   * Prueba el respaldo hasta FALLBACK_TRIES veces, cada una con una sesión nueva (otra IP de salida).
+   * Un 407 (sin saldo o credenciales malas) es de la cuenta, no de la salida: no se reintenta.
+   */
+  private async checkFallback(fallback: ProxyChoice): Promise<ProxyCheck> {
+    let r: ProxyCheck = { ok: false, reason: 'sin probar' };
+    for (let i = 0; i < FALLBACK_TRIES; i++) {
+      r = await this.check(fallback.url, fallback.sticky).catch((err): ProxyCheck => ({ ok: false, reason: String(err) }));
+      if (r.ok || r.status === 407) return r;
+      if (i < FALLBACK_TRIES - 1) this.logger.warn(`El proxy de respaldo falló por una salida (${r.reason}): se prueba otra.`);
+    }
+    return r;
   }
 
   /** Clave en sent_emails que marca el principal como retirado (por URL: otra cuenta o clave no hereda el retiro). */
