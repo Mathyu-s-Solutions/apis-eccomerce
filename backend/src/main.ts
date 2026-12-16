@@ -17,7 +17,8 @@ async function bootstrap(): Promise<void> {
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
     new FastifyAdapter({ trustProxy: true, bodyLimit: 10 * 1024 * 1024 }),
-    { bufferLogs: true },
+    // rawBody: el webhook de WhatsApp verifica la firma de Meta sobre los bytes tal como llegaron.
+    { bufferLogs: true, rawBody: true },
   );
 
   app.useLogger(app.get(Logger));

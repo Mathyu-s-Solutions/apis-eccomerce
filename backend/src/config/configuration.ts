@@ -53,6 +53,15 @@ export interface AppConfig {
     padronUrl?: string;
     reniecUrl?: string;
   };
+  /** Bot de WhatsApp (API de WhatsApp Cloud). */
+  whatsapp: {
+    appSecret?: string;
+    verifyToken?: string;
+    graphVersion: string;
+    handoffMinutes: number;
+    anthropicApiKey?: string;
+    openaiApiKey?: string;
+  };
   r2?: {
     accountId: string;
     accessKeyId: string;
@@ -139,6 +148,14 @@ export function buildConfig(env: Env): AppConfig {
       timeoutMs: env.SUNAT_TIMEOUT_MS,
       padronUrl: env.PADRON_URL,
       reniecUrl: env.RENIEC_URL,
+    },
+    whatsapp: {
+      appSecret: env.WHATSAPP_APP_SECRET,
+      verifyToken: env.WHATSAPP_VERIFY_TOKEN,
+      graphVersion: env.WHATSAPP_GRAPH_VERSION,
+      handoffMinutes: env.WHATSAPP_HANDOFF_MINUTES,
+      anthropicApiKey: env.ANTHROPIC_API_KEY?.trim(),
+      openaiApiKey: env.OPENAI_API_KEY?.trim(),
     },
     r2: env.R2_ACCOUNT_ID && env.R2_ACCESS_KEY_ID && env.R2_SECRET_KEY
       ? { accountId: env.R2_ACCOUNT_ID, accessKeyId: env.R2_ACCESS_KEY_ID, secretKey: env.R2_SECRET_KEY }

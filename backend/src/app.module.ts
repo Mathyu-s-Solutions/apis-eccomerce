@@ -17,6 +17,7 @@ import { SunatModule } from './modules/sunat/sunat.module';
 import { PublicModule } from './modules/public/public.module';
 import { WebhooksModule } from './modules/webhooks/webhooks.module';
 import { McpModule } from './modules/mcp/mcp.module';
+import { WhatsappModule } from './modules/whatsapp/whatsapp.module';
 import { apiKeyTracker } from './auth/throttle';
 import { maskUrlSecrets } from './common/http/mask-url';
 
@@ -50,12 +51,13 @@ const CLOUD_SEVERITY: Record<string, string> = {
               transport: { target: 'pino-pretty', options: { singleLine: true } },
             }),
         redact: ['req.headers["x-api-key"]', 'req.headers.authorization', 'req.headers.cookie'],
-        // El servidor MCP acepta la key en la URL (?key=, para los conectores de ChatGPT y Claude).
+        // El servidor MCP acepta la key en la URL (?key=, para los conectores de ChatGPT y Claude),
+        // y Meta manda el token de verificación del webhook de WhatsApp en la URL.
         serializers: {
           // Copias: `query` es el mismo objeto de la request y no hay que tocarlo.
           req: (req: { url?: string; query?: Record<string, unknown> }) => {
             const query = req.query && typeof req.query === 'object' ? { ...req.query } : req.query;
-            if (query) for (const k of ['key', 'api_key']) if (k in query) query[k] = '[redacted]';
+            if (query) for (const k of ['key', 'api_key', 'hub.verify_token']) if (k in query) query[k] = '[redacted]';
             return { ...req, url: req.url ? maskUrlSecrets(req.url) : req.url, query };
           },
         },
@@ -81,6 +83,7 @@ const CLOUD_SEVERITY: Record<string, string> = {
     PublicModule,
     WebhooksModule,
     McpModule,
+    WhatsappModule,
   ],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })

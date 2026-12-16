@@ -41,6 +41,30 @@ src/
 - **Validación con Zod**: un `ZodValidationPipe` evita peer-deps inmaduros y
   reúsa los esquemas en tests.
 
+## Bot de WhatsApp (`modules/whatsapp`)
+
+Bot con IA para las tiendas de los clientes, sobre la Cloud API de WhatsApp en
+coexistencia con la app WhatsApp Business (el negocio sigue respondiendo desde su
+teléfono). Un solo webhook para todos los números (`/v1/whatsapp/webhook`, firmado
+por Meta con la clave de la app).
+
+- **Cada tienda expone un conector** (su propia API) con las herramientas del bot:
+  `GET {url}/tools` y `POST {url}/tools/{nombre}`. El bot no conoce la base de la
+  tienda; la tienda no conoce a la IA.
+- **IA por cliente**: Anthropic, OpenAI o Google detrás de `LlmProvider` (hoy Anthropic,
+  por la API de Mensajes, y OpenAI, por la de Responses con `store: false`). Modelo,
+  esfuerzo y llave propia son por número; sin llave propia se usa la de la plataforma
+  (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`). Por defecto, OpenAI con `gpt-5.6-luna` (probado
+  en una venta completa por chat: correcto y el más barato, ~US$ 0,003 por conversación).
+- **Se responde dentro del request** del webhook (con `--cpu-throttling` no hay CPU
+  después). Los reintentos de Meta se reconocen por el id del mensaje.
+- **Chats en memoria, escritos con `DeferredWrites`**: un mensaje cada pocos minutos
+  no despierta Neon. Se guardan los últimos 40 mensajes y se borran a los 30 días.
+- **Derivación**: si alguien del negocio responde desde su app, o la IA usa
+  `derivar_a_humano`, el bot se calla en ese chat por `WHATSAPP_HANDOFF_MINUTES`.
+- Números y secretos (token de Meta, llave del conector y de la IA) cifrados con
+  `SecretBox`; se dan de alta por `internal/portal/whatsapp/accounts`.
+
 ## Cuándo partir un módulo a su propio servicio
 
 Sólo cuando se cumpla algo concreto, no por estética:

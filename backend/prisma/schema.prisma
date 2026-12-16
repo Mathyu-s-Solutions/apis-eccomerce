@@ -36,6 +36,7 @@ model User {
   profile       ClientProfile?
   apiRequests   ApiRequest[]
   proConnections ShalomProConnection[]
+  whatsappAccounts WhatsappAccount[]
 
   @@map("users")
 }
@@ -456,4 +457,59 @@ model ApiRequest {
   @@index([userId, createdAt])
   @@index([createdAt])
   @@map("api_requests")
+}
+
+// Número de WhatsApp de un negocio conectado a la API de WhatsApp Cloud por nuestra app de Meta
+// (Tech Provider). El bot responde por él con IA y consulta la tienda del negocio (su conector).
+// El token de Meta, la llave del conector y la de la IA van cifrados con SUNAT_SECRETS_KEY.
+model WhatsappAccount {
+  id            String   @id @default(cuid())
+  userId        String   @map("user_id")
+  // Phone number ID de Meta: con él llegan los webhooks y se envía.
+  phoneNumberId String   @unique @map("phone_number_id")
+  wabaId        String   @map("waba_id")
+  displayPhone  String?  @map("display_phone")
+  // Cómo se presenta el bot ("TWENTY").
+  businessName  String   @map("business_name")
+  accessToken   String   @map("access_token")
+  // Tienda del negocio: GET {url}/tools y POST {url}/tools/{nombre}, con la llave en Bearer.
+  connectorUrl  String?  @map("connector_url")
+  connectorKey  String?  @map("connector_key")
+  // anthropic | openai | google
+  aiProvider    String   @default("openai") @map("ai_provider")
+  aiModel       String?  @map("ai_model")
+  // low | medium | high (cuánto piensa la IA antes de responder).
+  aiEffort      String?  @map("ai_effort")
+  // Sin ella, la llave de la plataforma.
+  aiApiKey      String?  @map("ai_api_key")
+  // Lo propio del negocio para el bot: tono, horario, políticas de cambio, etc.
+  instructions  String?
+  botEnabled    Boolean  @default(true) @map("bot_enabled")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  conversations WhatsappConversation[]
+
+  @@index([userId])
+  @@map("whatsapp_accounts")
+}
+
+// Chat de un cliente con un número: los últimos mensajes en texto, para que el bot tenga el
+// contexto. Se escribe diferido (ver DeferredWrites) y se borra a los 30 días sin mensajes.
+model WhatsappConversation {
+  accountId     String    @map("account_id")
+  // Número del cliente (wa_id de Meta).
+  waId          String    @map("wa_id")
+  name          String?
+  // [{ role: user | assistant | business, text, at, id? }]
+  messages      Json
+  lastInboundAt DateTime  @map("last_inbound_at")
+  // Alguien del negocio respondió desde la app (o el cliente pidió una persona): el bot calla hasta entonces.
+  handoffUntil  DateTime? @map("handoff_until")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+  account       WhatsappAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@id([accountId, waId])
+  @@index([lastInboundAt])
+  @@map("whatsapp_conversations")
 }

@@ -130,6 +130,18 @@ export const envSchema = z.object({
   NEON_PROJECT_ID: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
   // CU-hora del mes en el plan de Neon (Free: 100 por proyecto).
   NEON_COMPUTE_QUOTA_HOURS: z.coerce.number().positive().default(100),
+
+  // WhatsApp (API de WhatsApp Cloud, app de Meta de Mathyu's Solutions como Tech Provider).
+  // Clave secreta de la app de Meta: firma cada webhook (X-Hub-Signature-256). Sin ella el webhook no existe.
+  WHATSAPP_APP_SECRET: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(16).optional()),
+  // Lo que Meta manda al verificar la URL del webhook (hub.verify_token). Lo elegimos nosotros.
+  WHATSAPP_VERIFY_TOKEN: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(16).optional()),
+  WHATSAPP_GRAPH_VERSION: z.string().regex(/^v\d+\.\d+$/).default('v27.0'),
+  // Cuánto calla el bot en un chat después de que alguien del negocio responde desde la app.
+  WHATSAPP_HANDOFF_MINUTES: z.coerce.number().int().min(5).max(7 * 24 * 60).default(360),
+  // Llaves de la plataforma para la IA (Anthropic y OpenAI); un número puede traer la suya.
+  ANTHROPIC_API_KEY: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
+  OPENAI_API_KEY: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
 });
 
 export type Env = z.infer<typeof envSchema>;

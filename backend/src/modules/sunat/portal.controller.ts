@@ -1,27 +1,22 @@
-import { timingSafeEqual } from 'node:crypto';
 import {
   BadRequestException,
-  type CanActivate,
   Body,
   Controller,
   Delete,
-  type ExecutionContext,
   Get,
   HttpCode,
   HttpStatus,
   Inject,
-  Injectable,
   NotFoundException,
   Param,
   Post,
   Query,
   Req,
-  UnauthorizedException,
   UseGuards,
-  createParamDecorator,
 } from '@nestjs/common';
 import { ApiExcludeController } from '@nestjs/swagger';
 import type { FastifyRequest } from 'fastify';
+import { PortalGuard, PortalUser } from '../../auth/portal.guard';
 import { Public } from '../../auth/public.decorator';
 import { CONFIG_TOKEN, type AppConfig } from '../../config/configuration';
 import { baseUrl } from './base-url';
@@ -34,32 +29,6 @@ import { type CompanyDto, CompanySchema } from './dto/company.dto';
 import { SaleDocumentSchema } from './dto/document.dto';
 import { type DocumentsQueryDto, DocumentsQuerySchema } from './dto/operations.dto';
 import { SunatValidationPipe } from './sunat-validation.pipe';
-
-const USER_PROP = 'portalUserId';
-
-/**
- * Solo el portal: `x-portal-secret` (PORTAL_API_SECRET) y el usuario de la
- * sesión en `x-portal-user`. El portal ya autenticó a la persona.
- */
-@Injectable()
-class PortalGuard implements CanActivate {
-  constructor(@Inject(CONFIG_TOKEN) private readonly config: AppConfig) {}
-
-  canActivate(ctx: ExecutionContext): boolean {
-    const expected = this.config.portal.secret;
-    if (!expected) throw new NotFoundException();
-    const req = ctx.switchToHttp().getRequest();
-    const given = Buffer.from(String(req.headers['x-portal-secret'] ?? ''));
-    const want = Buffer.from(expected);
-    if (given.length !== want.length || !timingSafeEqual(given, want)) throw new UnauthorizedException();
-    const userId = String(req.headers['x-portal-user'] ?? '').trim();
-    if (!/^[\w-]{3,64}$/.test(userId)) throw new UnauthorizedException();
-    req[USER_PROP] = userId;
-    return true;
-  }
-}
-
-const PortalUser = createParamDecorator((_data: unknown, ctx: ExecutionContext): string => ctx.switchToHttp().getRequest()[USER_PROP]);
 
 /** Lo que el panel del portal necesita de la API de SUNAT: empresas, comprobantes y una prueba en beta. */
 @ApiExcludeController()

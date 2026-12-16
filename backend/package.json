@@ -27,6 +27,7 @@
     "plan:set": "node --env-file=.env.prod scripts/plans.mjs set"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.22.0",
     "@fastify/helmet": "^13.1.1",
     "@fastify/static": "^10.1.5",
     "@nestjs/common": "^12.1.2",
@@ -41,6 +42,7 @@
     "fflate": "0.8.3",
     "nestjs-pino": "^5.3.1",
     "node-forge": "1.4.0",
+    "openai": "^7.74.1",
     "patchright": "1.64.3",
     "pdfkit": "0.20.2",
     "pino": "^10.4.0",
