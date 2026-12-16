@@ -27,7 +27,8 @@ jobs:
     # Postgres desechable para los tests de integración (*.int.spec.ts).
     services:
       postgres:
-        image: postgres:17-alpine
+        # Copia de Google de Docker Hub: sin el límite de descargas que corta a los runners de GitHub.
+        image: mirror.gcr.io/library/postgres:17-alpine
         env:
           POSTGRES_PASSWORD: ci
           POSTGRES_DB: apis

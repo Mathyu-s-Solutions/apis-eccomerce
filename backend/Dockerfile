@@ -1,10 +1,11 @@
-# syntax=docker/dockerfile:1.7
+# syntax=mirror.gcr.io/docker/dockerfile:1.7
 #
 # Imagen para Cloud Run (linux/amd64).
 #  - build:   deps completas, cliente Prisma generado para Linux, nest build.
 #  - runtime: solo deps de producción + Chromium headless shell (captcha Shalom).
 
-ARG NODE_IMAGE=node:24-bookworm-slim
+# Desde mirror.gcr.io (copia de Google de Docker Hub): sin el límite de descargas de Docker Hub.
+ARG NODE_IMAGE=mirror.gcr.io/library/node:24-bookworm-slim
 ARG PNPM_VERSION=11.1.1
 
 # ---------- build ----------
