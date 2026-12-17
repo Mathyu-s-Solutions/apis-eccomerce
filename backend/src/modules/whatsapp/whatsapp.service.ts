@@ -1,15 +1,18 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { HttpClientService } from '../../common/http/http-client.service';
 import { CONFIG_TOKEN, type AppConfig } from '../../config/configuration';
 import { type BotAccount, WhatsappAccounts } from './accounts.store';
-import { mask, WhatsappAssistant } from './assistant.service';
-import { type Conversation, WhatsappConversations } from './conversations.store';
-import { GraphClient } from './graph.client';
+import { mask, type ReplyActions, WhatsappAssistant } from './assistant.service';
+import { type Conversation, type StoredMessage, WhatsappConversations } from './conversations.store';
+import { type GraphAuth, GraphClient, type MediaFile } from './graph.client';
 import {
   type ChangeValue,
   EchoMessageSchema,
   type EchoMessage,
   InboundMessageSchema,
+  inboundMedia,
   inboundText,
+  mediaRef,
   parseEach,
   StatusSchema,
   WebhookPayloadSchema,
@@ -25,6 +28,16 @@ export const REPLY_BUDGET_MS = 30_000;
 export const MAX_REPLY_AGE_MS = 30 * 60_000;
 const SEEN_TTL_MS = 6 * 60 * 60_000;
 const MAX_SEEN = 10_000;
+/**
+ * Imágenes del cliente: hasta este peso (WhatsApp las comprime a unos cientos de KB). Van en base64 a la IA y a la
+ * tienda, que en Vercel acepta hasta 4,5 MB por request.
+ */
+export const MAX_MEDIA_BYTES = 3 * 1024 * 1024;
+/** Fotos que se mandan: WhatsApp acepta hasta 5 MB, solo JPEG o PNG. */
+const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+export const SENDABLE_IMAGE_TYPES = ['image/jpeg', 'image/png'];
+const MEDIA_TTL_MS = 15 * 60_000;
+const MAX_CACHED_MEDIA = 30;
 
 /**
  * Lo que llega de WhatsApp: mensajes de clientes (se responden con la IA), mensajes que el
@@ -37,6 +50,8 @@ export class WhatsappService {
   private readonly seen = new Map<string, number>();
   private readonly locks = new Map<string, Promise<void>>();
   private readonly unknownPhones = new Set<string>();
+  /** Imágenes descargadas (del cliente o del catálogo): la IA las ve y la tienda las recibe en la misma respuesta. */
+  private readonly mediaCache = new Map<string, { at: number; file: MediaFile }>();
 
   constructor(
     private readonly accounts: WhatsappAccounts,
@@ -44,6 +59,7 @@ export class WhatsappService {
     private readonly assistant: WhatsappAssistant,
     private readonly graph: GraphClient,
     @Inject(CONFIG_TOKEN) private readonly config: AppConfig,
+    private readonly http: HttpClientService,
   ) {}
 
   async handle(body: unknown): Promise<void> {
@@ -83,12 +99,14 @@ export class WhatsappService {
     const chats: Conversation[] = [];
     for (const msg of parseEach(InboundMessageSchema, value.messages)) {
       if (this.wasSeen(msg.id)) continue;
-      const text = inboundText(msg);
+      const media = inboundMedia(msg);
+      const ref = media ? mediaRef(msg.id) : undefined;
+      const text = inboundText(msg, ref);
       if (text === null) continue;
       const chat = await this.conversations.get(account.id, msg.from);
       if (this.conversations.hasMessage(chat, msg.id)) continue;
       const name = value.contacts?.find((c) => c.wa_id === msg.from)?.profile?.name ?? null;
-      this.conversations.addInbound(chat, { id: msg.id, text, at: isoOf(msg.timestamp) }, name);
+      this.conversations.addInbound(chat, { id: msg.id, text, at: isoOf(msg.timestamp), ...(media && ref ? { media: { ref, id: media.id, mime: media.mime } } : {}) }, name);
       if (!chats.includes(chat)) chats.push(chat);
     }
     return chats;
@@ -117,20 +135,98 @@ export class WhatsappService {
     // La IA ve el historial hasta aquí (lo copia antes de esperar nada); lo que llegue mientras
     // piensa se responde después.
     const answered = chat.messages[chat.messages.length - 1]?.id;
-    const reply = await this.assistant.reply(account, chat, Date.now() + REPLY_BUDGET_MS);
-    if (!reply.text) return;
+    // Lo que el bot manda en esta respuesta, en orden: las fotos (salen mientras la IA trabaja) y el texto.
+    const sent: StoredMessage[] = [];
+    const reply = await this.assistant.reply(account, chat, Date.now() + REPLY_BUDGET_MS, this.actions(account, auth, chat, sent));
 
-    let ids: string[] = [];
-    try {
-      ids = await this.graph.sendText(auth, chat.waId, reply.text);
-    } catch (err) {
-      this.logger.error(`${account.businessName}: no se pudo enviar a ${mask(chat.waId)}: ${err instanceof Error ? err.message : String(err)}`);
+    if (reply.text) {
+      let ids: string[] = [];
+      try {
+        ids = await this.graph.sendText(auth, chat.waId, reply.text);
+      } catch (err) {
+        this.logger.error(`${account.businessName}: no se pudo enviar a ${mask(chat.waId)}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      for (const id of ids) this.markSeen(id);
+      if (ids.length) sent.push({ role: 'assistant', id: ids[0], text: reply.text, at: new Date().toISOString() });
     }
-    if (!ids.length) return;
-    for (const id of ids) this.markSeen(id);
+    if (!sent.length) return;
     // Justo después del mensaje que respondió (puede haber llegado otro mientras tanto).
     const index = answered ? chat.messages.findIndex((m) => m.id === answered) : -1;
-    this.conversations.addOutbound(chat, { role: 'assistant', id: ids[0], text: reply.text, at: new Date().toISOString() }, index >= 0 ? index + 1 : undefined);
+    sent.forEach((msg, i) => this.conversations.addOutbound(chat, msg, index >= 0 ? index + 1 + i : undefined));
+  }
+
+  /** Mandar fotos y descargar imágenes durante una respuesta. Lo enviado queda en `sent`, para el historial. */
+  private actions(account: BotAccount, auth: GraphAuth, chat: Conversation, sent: StoredMessage[]): ReplyActions {
+    return {
+      sendImage: async (link, caption) => {
+        // Meta acepta cualquier enlace y falla después: antes se comprueba que sea una foto que WhatsApp muestra.
+        const photo = await this.fetchImage(link, SENDABLE_IMAGE_TYPES, MAX_PHOTO_BYTES);
+        if (!photo) {
+          this.logger.warn(`${account.businessName}: no se mandó una foto que no es JPEG ni PNG: ${link}`);
+          return false;
+        }
+        try {
+          const id = await this.graph.sendImage(auth, chat.waId, link, caption);
+          if (!id) return false;
+          this.markSeen(id);
+          sent.push({ role: 'assistant', id, text: `[Foto enviada${caption ? `: ${caption}` : ''}]`, at: new Date().toISOString() });
+          return true;
+        } catch (err) {
+          this.logger.error(`${account.businessName}: no se pudo enviar una foto a ${mask(chat.waId)}: ${err instanceof Error ? err.message : String(err)}`);
+          return false;
+        }
+      },
+      media: async (ref) => {
+        const media = this.conversations.mediaByRef(chat, ref);
+        if (!media) return null;
+        const key = `${account.id}:${media.id}`;
+        const hit = this.cachedMedia(key);
+        if (hit) return hit;
+        const file = await this.graph.downloadMedia(auth, media.id, MAX_MEDIA_BYTES).catch((err: unknown) => {
+          this.logger.warn(`${account.businessName}: no se pudo descargar la imagen de ${mask(chat.waId)}: ${err instanceof Error ? err.message : String(err)}`);
+          return null;
+        });
+        if (file) this.cacheMedia(key, file);
+        return file;
+      },
+      fetchImage: (url) => this.fetchImage(url, ['image/jpeg', 'image/png', 'image/webp'], MAX_MEDIA_BYTES),
+    };
+  }
+
+  /** Descarga una foto por URL (https) si es de uno de esos tipos y no pesa más de la cuenta. */
+  private async fetchImage(url: string, types: string[], maxBytes: number): Promise<MediaFile | null> {
+    if (!/^https:\/\//.test(url)) return null;
+    const hit = this.cachedMedia(url);
+    if (hit) return types.includes(hit.mime) && hit.data.length <= maxBytes ? hit : null;
+    try {
+      const res = await this.http.request<Buffer>(url, { upstream: 'whatsapp-photo', parse: 'buffer', timeoutMs: 10_000, retries: 0 });
+      const mime = res.headers.get('content-type')?.split(';')[0].trim().toLowerCase() ?? '';
+      if (res.status >= 400 || !mime.startsWith('image/') || !res.data?.length) return null;
+      const file = { data: res.data, mime };
+      this.cacheMedia(url, file);
+      return types.includes(mime) && file.data.length <= maxBytes ? file : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private cachedMedia(key: string, now = Date.now()): MediaFile | null {
+    const hit = this.mediaCache.get(key);
+    if (!hit) return null;
+    if (now - hit.at > MEDIA_TTL_MS) {
+      this.mediaCache.delete(key);
+      return null;
+    }
+    return hit.file;
+  }
+
+  private cacheMedia(key: string, file: MediaFile, now = Date.now()): void {
+    this.mediaCache.set(key, { at: now, file });
+    while (this.mediaCache.size > MAX_CACHED_MEDIA) {
+      const oldest = this.mediaCache.keys().next().value;
+      if (oldest === undefined) break;
+      this.mediaCache.delete(oldest);
+    }
   }
 
   private logStatuses(account: BotAccount, value: ChangeValue): void {

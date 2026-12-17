@@ -3,7 +3,7 @@ import type OpenAI from 'openai';
 import { describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '../src/config/configuration';
 import type { BotAccount } from '../src/modules/whatsapp/accounts.store';
-import { FALLBACK_TEXT, WhatsappAssistant } from '../src/modules/whatsapp/assistant.service';
+import { FALLBACK_TEXT, type ReplyActions, urlsIn, WhatsappAssistant } from '../src/modules/whatsapp/assistant.service';
 import type { ConnectorClient } from '../src/modules/whatsapp/connector.client';
 import { type Conversation, MAX_MESSAGES, WhatsappConversations } from '../src/modules/whatsapp/conversations.store';
 import { type GraphClient, splitText } from '../src/modules/whatsapp/graph.client';
@@ -11,12 +11,13 @@ import { AnthropicProvider, toMessages } from '../src/modules/whatsapp/llm/anthr
 import type { LlmRegistry } from '../src/modules/whatsapp/llm/llm.registry';
 import { emptyUsage, type LlmProvider, type ReplyRequest, type ReplyResult } from '../src/modules/whatsapp/llm/llm.types';
 import { OpenAiProvider, supportsReasoning, toInput } from '../src/modules/whatsapp/llm/openai.provider';
-import { chatContext, HANDOFF_TOOL, systemPrompt } from '../src/modules/whatsapp/prompt';
+import { chatContext, HANDOFF_TOOL, LOOK_PHOTOS_TOOL, SEND_PHOTOS_TOOL, systemPrompt } from '../src/modules/whatsapp/prompt';
 import { signMetaBody, verifyMetaSignature } from '../src/modules/whatsapp/signature';
-import { inboundText, type InboundMessage } from '../src/modules/whatsapp/webhook.types';
+import { inboundMedia, inboundText, type InboundMessage, mediaRef } from '../src/modules/whatsapp/webhook.types';
 import { MAX_REPLY_AGE_MS, WhatsappService } from '../src/modules/whatsapp/whatsapp.service';
 import type { DeferredWrites } from '../src/prisma/deferred-writes';
 import type { PrismaService } from '../src/prisma/prisma.service';
+import type { HttpClientService } from '../src/common/http/http-client.service';
 
 const config = { whatsapp: { handoffMinutes: 360, graphVersion: 'v27.0' } } as AppConfig;
 
@@ -78,6 +79,19 @@ describe('mensaje del cliente a texto', () => {
     expect(inboundText(msg({ type: 'order' }))).toContain('tipo order');
   });
 
+  it('una imagen lleva su referencia para la IA; los stickers y los PDF no', () => {
+    const photo = msg({ id: 'wamid.foto', type: 'image', image: { id: 'm1', mime_type: 'image/jpeg', caption: '¿tienen este?' } });
+    const ref = mediaRef('wamid.foto');
+    expect(ref).toMatch(/^foto_[0-9a-f]{8}$/);
+    expect(mediaRef('wamid.foto')).toBe(ref);
+    expect(inboundMedia(photo)).toEqual({ id: 'm1', mime: 'image/jpeg' });
+    expect(inboundText(photo, ref)).toBe(`[El cliente envió una imagen (${ref}): ¿tienen este?]`);
+    expect(inboundMedia(msg({ type: 'document', document: { id: 'd2', mime_type: 'image/png' } }))).toEqual({ id: 'd2', mime: 'image/png' });
+    expect(inboundText(msg({ type: 'document', document: { id: 'd2', mime_type: 'image/png' } }), 'foto_00000000')).toBe('[El cliente envió una imagen como archivo (foto_00000000)]');
+    expect(inboundMedia(msg({ type: 'document', document: { id: 'd1', mime_type: 'application/pdf' } }))).toBeNull();
+    expect(inboundMedia(msg({ type: 'sticker', sticker: { id: 's1', mime_type: 'image/webp' } }))).toBeNull();
+  });
+
   it('dice de qué anuncio llegó', () => {
     expect(inboundText(msg({ text: { body: 'precio?' }, referral: { headline: 'Polos oversize' } }))).toBe('[Llegó desde el anuncio: Polos oversize]\nprecio?');
   });
@@ -91,6 +105,38 @@ describe('textos largos', () => {
     expect(parts.every((p) => p.length <= 4096)).toBe(true);
     expect(parts.join(' ').split(' ')).toEqual(words);
     expect(splitText('hola')).toEqual(['hola']);
+  });
+});
+
+describe('historial con imágenes', () => {
+  const img = { mime: 'image/jpeg', base64: 'AAAA' };
+  const history = [
+    { role: 'user' as const, text: '[El cliente envió una imagen (foto_00000000)]', images: [img] },
+    { role: 'user' as const, text: '¿tienen esto?' },
+  ];
+
+  it('Claude: la imagen va en el mismo mensaje que el texto', () => {
+    expect(toMessages(history)).toEqual([
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: '[El cliente envió una imagen (foto_00000000)]\n\n¿tienen esto?' },
+          { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'AAAA' } },
+        ],
+      },
+    ]);
+  });
+
+  it('GPT: igual, como input_image', () => {
+    expect(toInput(history)).toEqual([
+      {
+        role: 'user',
+        content: [
+          { type: 'input_text', text: '[El cliente envió una imagen (foto_00000000)]\n\n¿tienen esto?' },
+          { type: 'input_image', image_url: 'data:image/jpeg;base64,AAAA', detail: 'auto' },
+        ],
+      },
+    ]);
   });
 });
 
@@ -292,6 +338,24 @@ describe('GPT con herramientas', () => {
     ]);
   });
 
+  it('las fotos de ver_fotos vuelven como imágenes en el resultado', async () => {
+    const { provider, calls } = fakeOpenAi([
+      { output: [{ type: 'function_call', call_id: 'c1', name: 'ver_fotos', arguments: '{"urls":["https://t.test/a.jpg"]}' }] as unknown as OpenAI.Responses.ResponseOutputItem[] },
+      { output: [say('Es el baggy negro')] },
+    ]);
+    const runTool = vi.fn(async () => ({ content: 'Estas son las fotos', images: [{ mime: 'image/jpeg', base64: 'BBBB' }] }));
+    await provider.reply(baseReq({ model: 'gpt-5.6-luna', runTool }));
+    const second = calls[1].input as Array<Record<string, unknown>>;
+    expect(second[second.length - 1]).toEqual({
+      type: 'function_call_output',
+      call_id: 'c1',
+      output: [
+        { type: 'input_text', text: 'Estas son las fotos' },
+        { type: 'input_image', image_url: 'data:image/jpeg;base64,BBBB', detail: 'low' },
+      ],
+    });
+  });
+
   it('GPT-4.1 va sin razonamiento', async () => {
     const { provider, calls } = fakeOpenAi([{ output: [say('Hola')] }]);
     await provider.reply(baseReq({ model: 'gpt-4.1-mini' }));
@@ -343,11 +407,16 @@ class FakeProvider implements LlmProvider {
   }
 }
 
-function assistantWith(provider: LlmProvider | null, store = conversations(), key: string | null = 'sk-plataforma') {
+function assistantWith(
+  provider: LlmProvider | null,
+  store = conversations(),
+  key: string | null = 'sk-plataforma',
+  call: (name: string, input: unknown) => Promise<{ content: string }> = async () => ({ content: '[]' }),
+) {
   const registry = { get: () => provider, platformKey: () => key ?? undefined } as unknown as LlmRegistry;
   const connector = {
     tools: async () => [{ name: 'buscar_productos', description: 'Busca', inputSchema: { type: 'object' } }],
-    call: vi.fn(async () => ({ content: '[]' })),
+    call: vi.fn(async (_acc: BotAccount, name: string, input: unknown) => call(name, input)),
   } as unknown as ConnectorClient;
   return { assistant: new WhatsappAssistant(registry, connector, store, config), connector, store };
 }
@@ -405,6 +474,95 @@ describe('asistente', () => {
   });
 });
 
+describe('fotos e imágenes en el chat', () => {
+  const photoUrl = (n: string) => `https://tienda.test/api/email-image/item/${n}.webp?w=1080`;
+  const jpg = { data: Buffer.from('jpg'), mime: 'image/jpeg' };
+  const fakeActions = () => {
+    const sent: Array<{ link: string; caption: string | undefined }> = [];
+    const actions: ReplyActions = {
+      sendImage: vi.fn(async (link: string, caption: string | undefined) => {
+        sent.push({ link, caption });
+        return true;
+      }),
+      media: vi.fn(async (ref: string) => (ref === 'foto_0a1b2c3d' ? jpg : null)),
+      fetchImage: vi.fn(async () => jpg),
+    };
+    return { sent, actions };
+  };
+  const catalog = async () => ({ content: JSON.stringify({ productos: [{ producto: 'baggy', url: 'https://tienda.test/product/baggy', foto: photoUrl('baggy-negro') }] }) });
+
+  it('saca las URL de un resultado', () => {
+    expect(urlsIn('{"foto":"https://t.test/a.jpg?w=1","url":"https://t.test/p"} ver https://t.test/b.png.')).toEqual(['https://t.test/a.jpg?w=1', 'https://t.test/p', 'https://t.test/b.png']);
+  });
+
+  it('solo manda fotos que trajo la tienda en esta respuesta, y con eso puede bastar', async () => {
+    const outs: string[] = [];
+    const provider = new FakeProvider(async (req) => {
+      expect(req.tools.map((t) => t.name)).toEqual(['buscar_productos', SEND_PHOTOS_TOOL.name, LOOK_PHOTOS_TOOL.name, HANDOFF_TOOL.name]);
+      outs.push((await req.runTool(SEND_PHOTOS_TOOL.name, { fotos: [{ url: photoUrl('baggy-negro') }] })).content);
+      await req.runTool('buscar_productos', { texto: 'baggy' });
+      outs.push((await req.runTool(SEND_PHOTOS_TOOL.name, { fotos: [{ url: photoUrl('baggy-negro'), texto: 'Baggy · Negro · S/ 80' }, { url: 'https://otra.test/x.jpg' }] })).content);
+      return { text: null };
+    });
+    const { assistant, store } = assistantWith(provider, conversations(), 'sk', catalog);
+    const { sent, actions } = fakeActions();
+    const chat = await chatOf(store, 'busco un baggy');
+    expect(await assistant.reply(account(), chat, Date.now() + 30_000, actions)).toEqual({ text: null, handoff: false });
+    expect(sent).toEqual([{ link: photoUrl('baggy-negro'), caption: 'Baggy · Negro · S/ 80' }]);
+    expect(outs[0]).toContain('No mandé');
+    expect(outs[1]).toContain('Enviada: Baggy · Negro · S/ 80');
+    expect(outs[1]).toContain('No mandé https://otra.test/x.jpg');
+    expect(store.inHandoff(chat)).toBe(false);
+  });
+
+  it('ver_fotos le muestra a la IA las fotos del catálogo para compararlas', async () => {
+    let looked: unknown;
+    const provider = new FakeProvider(async (req) => {
+      await req.runTool('buscar_productos', {});
+      looked = await req.runTool(LOOK_PHOTOS_TOOL.name, { urls: [photoUrl('baggy-negro'), 'https://otra.test/y.jpg'] });
+      return { text: 'Es el Baggy negro' };
+    });
+    const { assistant, store } = assistantWith(provider, conversations(), 'sk', catalog);
+    const { actions } = fakeActions();
+    await assistant.reply(account(), await chatOf(store), Date.now() + 30_000, actions);
+    expect(looked).toMatchObject({ images: [{ mime: 'image/jpeg', base64: jpg.data.toString('base64') }] });
+    expect(actions.fetchImage).toHaveBeenCalledTimes(1);
+  });
+
+  it('la IA ve la imagen del cliente y la tienda recibe la captura por su referencia', async () => {
+    const store = conversations();
+    const chat = await store.get('acc1', '51999');
+    store.addInbound(chat, { id: 'wamid.ok', text: 'te pagué', at: new Date().toISOString() });
+    store.addInbound(chat, {
+      id: 'wamid.p',
+      text: '[El cliente envió una imagen (foto_0a1b2c3d)]',
+      at: new Date().toISOString(),
+      media: { ref: 'foto_0a1b2c3d', id: 'meta-1', mime: 'image/jpeg' },
+    });
+    const provider = new FakeProvider(async (req) => {
+      await req.runTool('registrar_captura_de_pago', { numero: 1024, captura: 'foto_0a1b2c3d', otra: 'foto_ffffffff' });
+      return { text: 'Recibimos tu captura 🙌' };
+    });
+    const { assistant, connector } = assistantWith(provider, store);
+    const { actions } = fakeActions();
+    await assistant.reply(account(), chat, Date.now() + 30_000, actions);
+    expect(provider.requests[0].history[1].images).toEqual([{ mime: 'image/jpeg', base64: jpg.data.toString('base64') }]);
+    expect(connector.call).toHaveBeenCalledWith(
+      expect.anything(),
+      'registrar_captura_de_pago',
+      { numero: 1024, captura: { mime_type: 'image/jpeg', base64: jpg.data.toString('base64') }, otra: 'foto_ffffffff' },
+      expect.anything(),
+    );
+  });
+
+  it('sin acciones (otro uso del asistente) no hay herramientas de fotos', async () => {
+    const provider = new FakeProvider(async () => ({ text: 'Hola' }));
+    const { assistant, store } = assistantWith(provider);
+    await assistant.reply(account(), await chatOf(store), Date.now() + 30_000);
+    expect(provider.requests[0].tools.map((t) => t.name)).toEqual(['buscar_productos', HANDOFF_TOOL.name]);
+  });
+});
+
 describe('chats en memoria', () => {
   it('guarda los últimos mensajes y la derivación vence', async () => {
     const store = conversations();
@@ -423,7 +581,7 @@ describe('chats en memoria', () => {
 });
 
 /** El servicio del webhook con la IA y Meta simuladas. */
-function service(opts: { reply?: (chat: Conversation) => Promise<string | null>; bot?: Partial<BotAccount> } = {}) {
+function service(opts: { reply?: (chat: Conversation, actions: ReplyActions) => Promise<string | null>; bot?: Partial<BotAccount> } = {}) {
   const store = conversations();
   const acc = account(opts.bot);
   const sent: Array<{ to: string; text: string }> = [];
@@ -434,13 +592,28 @@ function service(opts: { reply?: (chat: Conversation) => Promise<string | null>;
       return [`wamid.out${++n}`];
     }),
     markReadTyping: vi.fn(async () => undefined),
+    sendImage: vi.fn(async (_auth: unknown, to: string, link: string) => {
+      sent.push({ to, text: `foto ${link}` });
+      return `wamid.out${++n}`;
+    }),
+    downloadMedia: vi.fn(async () => ({ data: Buffer.from('jpg'), mime: 'image/jpeg' })),
   } as unknown as GraphClient;
   const assistant = {
-    reply: vi.fn(async (_a: BotAccount, chat: Conversation) => ({ text: opts.reply ? await opts.reply(chat) : 'Hola 👋', handoff: false })),
+    reply: vi.fn(async (_a: BotAccount, chat: Conversation, _d: number, actions: ReplyActions) => ({
+      text: opts.reply ? await opts.reply(chat, actions) : 'Hola 👋',
+      handoff: false,
+    })),
   } as unknown as WhatsappAssistant;
+  const http = {
+    request: vi.fn(async (url: string) => ({
+      status: 200,
+      headers: new Headers({ 'content-type': url.endsWith('.html') ? 'text/html' : 'image/jpeg' }),
+      data: Buffer.from('jpg'),
+    })),
+  } as unknown as HttpClientService;
   const accounts = { byPhoneNumberId: async (id: string) => (id === acc.phoneNumberId ? acc : null) };
-  const svc = new WhatsappService(accounts as never, store, assistant, graph, config);
-  return { svc, store, sent, graph, assistant };
+  const svc = new WhatsappService(accounts as never, store, assistant, graph, config, http);
+  return { svc, store, sent, graph, assistant, http };
 }
 
 const nowTs = () => String(Math.floor(Date.now() / 1000));
@@ -519,6 +692,43 @@ describe('webhook de WhatsApp', () => {
     expect(sent.map((s) => s.text)).toEqual(['Respuesta a 1', 'Respuesta a 2']);
     const chat = await store.get('acc1', '51999');
     expect(chat.messages.map((m) => m.text)).toEqual(['uno', 'Respuesta a 1', 'dos', 'Respuesta a 2']);
+  });
+
+  it('una imagen del cliente queda con su referencia; las fotos van antes del texto en el historial', async () => {
+    let seen: Buffer | null = null;
+    const { svc, store, sent, graph } = service({
+      reply: async (chat, actions) => {
+        const ref = chat.messages[0].media!.ref;
+        seen = (await actions.media(ref))?.data ?? null;
+        expect(await actions.sendImage('https://tienda.test/a.jpg', 'Baggy · Negro')).toBe(true);
+        expect(await actions.sendImage('https://tienda.test/pagina.html', 'no es foto')).toBe(false);
+        return '¿Es este?';
+      },
+    });
+    await svc.handle(
+      payload('messages', {
+        contacts: [{ wa_id: '51999', profile: { name: 'Ana' } }],
+        messages: [{ id: 'wamid.img', from: '51999', timestamp: nowTs(), type: 'image', image: { id: 'meta-9', mime_type: 'image/jpeg' } }],
+      }),
+    );
+    expect(seen).toEqual(Buffer.from('jpg'));
+    expect(graph.downloadMedia).toHaveBeenCalledWith(expect.anything(), 'meta-9', expect.any(Number));
+    expect(sent.map((s) => s.text)).toEqual(['foto https://tienda.test/a.jpg', '¿Es este?']);
+    const chat = await store.get('acc1', '51999');
+    expect(chat.messages.map((m) => m.text)).toEqual([`[El cliente envió una imagen (${mediaRef('wamid.img')})]`, '[Foto enviada: Baggy · Negro]', '¿Es este?']);
+    expect(chat.messages[0].media).toEqual({ ref: mediaRef('wamid.img'), id: 'meta-9', mime: 'image/jpeg' });
+  });
+
+  it('si solo mandó fotos, igual quedan en el historial', async () => {
+    const { svc, store } = service({
+      reply: async (_chat, actions) => {
+        await actions.sendImage('https://tienda.test/qr.jpg', 'QR Yape');
+        return null;
+      },
+    });
+    await svc.handle(inbound('wamid.q', 'quiero pagar con yape'));
+    const chat = await store.get('acc1', '51999');
+    expect(chat.messages.map((m) => m.text)).toEqual(['quiero pagar con yape', '[Foto enviada: QR Yape]']);
   });
 
   it('un error en un chat no tumba el webhook', async () => {

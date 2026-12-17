@@ -1,7 +1,17 @@
 import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import OpenAI from 'openai';
-import { type ChatTurn, emptyUsage, type LlmProvider, type ReplyRequest, type ReplyResult, type ReplyUsage } from './llm.types';
+import {
+  type ChatImage,
+  type ChatTurn,
+  emptyUsage,
+  type LlmProvider,
+  mergeTurns,
+  type ReplyRequest,
+  type ReplyResult,
+  type ReplyUsage,
+  type ToolOutcome,
+} from './llm.types';
 
 /** Vueltas de herramientas por respuesta (igual que con Claude). */
 const MAX_ROUNDS = 6;
@@ -10,6 +20,7 @@ const MIN_ROUND_MS = 3_000;
 
 type InputItem = OpenAI.Responses.ResponseInputItem;
 type OutputItem = OpenAI.Responses.ResponseOutputItem;
+type CallOutput = string | OpenAI.Responses.ResponseFunctionCallOutputItemList;
 
 /**
  * GPT por la API de Responses, con el ciclo de herramientas a mano (como `AnthropicProvider`).
@@ -98,32 +109,35 @@ export class OpenAiProvider implements LlmProvider {
   }
 }
 
-/** Corre una herramienta; un error vuelve como texto para que la IA lo explique. */
-async function runCall(req: ReplyRequest, call: OpenAI.Responses.ResponseFunctionToolCall): Promise<string> {
+/** Corre una herramienta; un error vuelve como texto para que la IA lo explique. Las fotos (ver_fotos), en baja resolución. */
+async function runCall(req: ReplyRequest, call: OpenAI.Responses.ResponseFunctionToolCall): Promise<CallOutput> {
   let args: unknown;
   try {
     args = call.arguments ? JSON.parse(call.arguments) : {};
   } catch {
     return 'Error: los argumentos no son JSON válido. Vuelve a llamar la herramienta con un JSON correcto.';
   }
-  const out = await req.runTool(call.name, args).catch((err: unknown) => ({
+  const out: ToolOutcome = await req.runTool(call.name, args).catch((err: unknown) => ({
     content: err instanceof Error ? err.message : String(err),
     isError: true,
   }));
-  return out.isError ? `Error: ${out.content}` : out.content;
+  if (out.isError) return `Error: ${out.content}`;
+  if (!out.images?.length) return out.content;
+  return [{ type: 'input_text', text: out.content }, ...out.images.map((image) => imageInput(image, 'low'))];
 }
 
-/** El historial para la API: empieza con el cliente; turnos seguidos del mismo lado se juntan. */
+function imageInput(image: ChatImage, detail: 'low' | 'auto'): OpenAI.Responses.ResponseInputImageContent {
+  return { type: 'input_image', image_url: `data:${image.mime};base64,${image.base64}`, detail };
+}
+
+/** El historial para la API: empieza con el cliente; turnos seguidos del mismo lado se juntan. Las imágenes del cliente van con su texto. */
 export function toInput(history: ChatTurn[]): InputItem[] {
-  const out: Array<{ role: 'user' | 'assistant'; text: string }> = [];
-  for (const turn of history) {
-    if (!turn.text.trim()) continue;
-    if (!out.length && turn.role !== 'user') continue;
-    const last = out[out.length - 1];
-    if (last && last.role === turn.role) last.text = `${last.text}\n\n${turn.text}`;
-    else out.push({ role: turn.role, text: turn.text });
-  }
-  return out.map((t) => ({ role: t.role, content: t.text }));
+  return mergeTurns(history).map((t): InputItem => {
+    if (t.role === 'user' && t.images?.length) {
+      return { role: 'user', content: [{ type: 'input_text', text: t.text }, ...t.images.map((image) => imageInput(image, 'auto'))] };
+    }
+    return { role: t.role, content: t.text };
+  });
 }
 
 /** Los GPT-5 y los o-series razonan (y aceptan `reasoning`); GPT-4.1 y 4o lo rechazan. */

@@ -10,6 +10,8 @@ export interface StoredMessage {
   at: string;
   /** wamid de Meta (mensajes del cliente y del negocio): para no procesar dos veces. */
   id?: string;
+  /** Imagen del cliente: `ref` es como la nombra la IA y `id`, el archivo en Meta. */
+  media?: { ref: string; id: string; mime: string };
 }
 
 export interface Conversation {
@@ -74,6 +76,11 @@ export class WhatsappConversations implements OnModuleInit {
 
   hasMessage(chat: Conversation, id: string): boolean {
     return chat.messages.some((m) => m.id === id);
+  }
+
+  /** La imagen del cliente con esa referencia (foto_…), si sigue en el historial. */
+  mediaByRef(chat: Conversation, ref: string): StoredMessage['media'] | null {
+    return chat.messages.find((m) => m.media?.ref === ref)?.media ?? null;
   }
 
   /** Mensaje del cliente. */

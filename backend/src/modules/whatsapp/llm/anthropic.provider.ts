@@ -1,6 +1,16 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { Injectable } from '@nestjs/common';
-import { type ChatTurn, emptyUsage, type LlmProvider, type ReplyRequest, type ReplyResult, type ReplyUsage } from './llm.types';
+import {
+  type ChatImage,
+  type ChatTurn,
+  emptyUsage,
+  type LlmProvider,
+  mergeTurns,
+  type ReplyRequest,
+  type ReplyResult,
+  type ReplyUsage,
+  type ToolOutcome,
+} from './llm.types';
 
 /** Vueltas de herramientas por respuesta: buscar, ver stock, cotizar y crear el pedido caben de sobra. */
 const MAX_ROUNDS = 6;
@@ -81,11 +91,17 @@ export class AnthropicProvider implements LlmProvider {
         // Todas las respuestas en un solo mensaje, aunque alguna falle.
         const results = await Promise.all(
           calls.map(async (call): Promise<Anthropic.Beta.BetaToolResultBlockParam> => {
-            const out = await req.runTool(call.name, call.input).catch((err: unknown) => ({
+            const out: ToolOutcome = await req.runTool(call.name, call.input).catch((err: unknown) => ({
               content: `Error: ${err instanceof Error ? err.message : String(err)}`,
               isError: true,
             }));
-            return { type: 'tool_result', tool_use_id: call.id, content: out.content, ...(out.isError ? { is_error: true } : {}) };
+            const images = out.isError ? [] : imageBlocks(out.images);
+            return {
+              type: 'tool_result',
+              tool_use_id: call.id,
+              content: images.length ? [{ type: 'text', text: out.content }, ...images] : out.content,
+              ...(out.isError ? { is_error: true } : {}),
+            };
           }),
         );
         messages.push({ role: 'user', content: results });
@@ -108,17 +124,22 @@ export class AnthropicProvider implements LlmProvider {
   }
 }
 
-/** El historial para la API: empieza con el cliente; turnos seguidos del mismo lado se juntan. */
+/** El historial para la API: empieza con el cliente; turnos seguidos del mismo lado se juntan. Las imágenes del cliente van con su texto. */
 export function toMessages(history: ChatTurn[]): Anthropic.Beta.BetaMessageParam[] {
-  const out: Array<{ role: 'user' | 'assistant'; text: string }> = [];
-  for (const turn of history) {
-    if (!turn.text.trim()) continue;
-    if (!out.length && turn.role !== 'user') continue;
-    const last = out[out.length - 1];
-    if (last && last.role === turn.role) last.text = `${last.text}\n\n${turn.text}`;
-    else out.push({ role: turn.role, text: turn.text });
-  }
-  return out.map((t) => ({ role: t.role, content: t.text }));
+  return mergeTurns(history).map((t) => {
+    const images = t.role === 'user' ? imageBlocks(t.images) : [];
+    return { role: t.role, content: images.length ? [{ type: 'text' as const, text: t.text }, ...images] : t.text };
+  });
+}
+
+const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'] as const;
+type ImageType = (typeof IMAGE_TYPES)[number];
+
+/** Claude acepta JPEG, PNG, GIF y WebP; lo demás se salta. */
+function imageBlocks(images: ChatImage[] | undefined): Anthropic.Beta.BetaImageBlockParam[] {
+  return (images ?? [])
+    .filter((i): i is ChatImage & { mime: ImageType } => (IMAGE_TYPES as readonly string[]).includes(i.mime))
+    .map((i) => ({ type: 'image', source: { type: 'base64', media_type: i.mime, data: i.base64 } }));
 }
 
 function textOf(content: Anthropic.Beta.BetaContentBlock[]): string | null {

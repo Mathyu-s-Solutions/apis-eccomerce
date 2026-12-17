@@ -11,6 +11,11 @@ import type { ToolOutcome, ToolSpec } from './llm/llm.types';
  *   POST {connectorUrl}/tools/{name}   <- { input, context: { waId, name, phoneNumberId } }
  *                                      -> cualquier JSON (va tal cual a la IA); { error } si falló
  * Con `Authorization: Bearer {connectorKey}`.
+ *
+ * Imágenes del cliente: la IA las nombra por su referencia (`foto_1a2b3c4d`). Si la pone en la entrada de una
+ * herramienta (la captura de un pago, por ejemplo), la tienda recibe en su lugar `{ mime_type, base64 }`; si no se
+ * pudo descargar, le llega el texto tal cual. Las URL de fotos que devuelva una herramienta (JPEG o PNG públicas) son
+ * las únicas que el bot puede mandarle al cliente o mirar.
  */
 
 const TOOLS_TTL_MS = 10 * 60_000;

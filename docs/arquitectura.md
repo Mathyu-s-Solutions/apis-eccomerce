@@ -62,6 +62,16 @@ por Meta con la clave de la app).
   no despierta Neon. Se guardan los últimos 40 mensajes y se borran a los 30 días.
 - **Derivación**: si alguien del negocio responde desde su app, o la IA usa
   `derivar_a_humano`, el bot se calla en ese chat por `WHATSAPP_HANDOFF_MINUTES`.
+- **Imágenes** (17/12/2026): la IA ve las fotos que manda el cliente desde su última
+  respuesta (se descargan de Meta, hasta 3 MB y 3 por respuesta) y las nombra por su
+  referencia (`foto_1a2b3c4d`, se guarda con el mensaje). Así reconoce una prenda de una
+  captura de TikTok o Instagram, o revisa una captura de pago. Si pone la referencia en la
+  entrada de una herramienta, la tienda recibe `{ mime_type, base64 }` (la captura del pago).
+- **Fotos al cliente**: `enviar_fotos` manda por URL (Meta la descarga) solo fotos que
+  devolvió una herramienta de la tienda en esa misma respuesta, hasta 4, y antes comprueba
+  que sean JPEG o PNG (WhatsApp no acepta otra cosa y falla sin avisar). `ver_fotos` le
+  muestra a la IA fotos del catálogo (descargadas aquí) para compararlas con la del cliente.
+  Cada foto es un mensaje que Meta cobra.
 - Números y secretos (token de Meta, llave del conector y de la IA) cifrados con
   `SecretBox`; se dan de alta por `internal/portal/whatsapp/accounts`.
 

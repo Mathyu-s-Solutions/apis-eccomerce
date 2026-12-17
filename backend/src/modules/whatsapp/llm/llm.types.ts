@@ -10,10 +10,17 @@ export type AiProviderName = (typeof AI_PROVIDERS)[number];
 export const EFFORTS = ['low', 'medium', 'high'] as const;
 export type Effort = (typeof EFFORTS)[number];
 
-/** Historial en texto: lo que dijo el cliente y lo que se le respondió. */
+/** Una imagen que la IA ve (las del cliente, descargadas de Meta). */
+export interface ChatImage {
+  mime: string;
+  base64: string;
+}
+
+/** Historial: lo que dijo el cliente y lo que se le respondió; las imágenes, solo las del turno que se responde. */
 export interface ChatTurn {
   role: 'user' | 'assistant';
   text: string;
+  images?: ChatImage[];
 }
 
 export interface ToolSpec {
@@ -26,6 +33,8 @@ export interface ToolSpec {
 export interface ToolOutcome {
   content: string;
   isError?: boolean;
+  /** Fotos que la IA mira junto con el resultado (ver_fotos). */
+  images?: ChatImage[];
 }
 
 export interface ReplyRequest {
@@ -66,6 +75,23 @@ export interface LlmProvider {
   /** Modelo si el número no eligió otro. */
   readonly defaultModel: string;
   reply(req: ReplyRequest): Promise<ReplyResult>;
+}
+
+/** Turnos seguidos del mismo lado se juntan (texto e imágenes) y el historial empieza con el cliente. */
+export function mergeTurns(history: ChatTurn[]): ChatTurn[] {
+  const out: ChatTurn[] = [];
+  for (const turn of history) {
+    if (!turn.text.trim() && !turn.images?.length) continue;
+    if (!out.length && turn.role !== 'user') continue;
+    const last = out[out.length - 1];
+    if (last && last.role === turn.role) {
+      last.text = [last.text, turn.text].filter((t) => t.trim()).join('\n\n');
+      if (turn.images?.length) last.images = [...(last.images ?? []), ...turn.images];
+    } else {
+      out.push({ role: turn.role, text: turn.text, ...(turn.images?.length ? { images: [...turn.images] } : {}) });
+    }
+  }
+  return out;
 }
 
 export function emptyUsage(): ReplyUsage {

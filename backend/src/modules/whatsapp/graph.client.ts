@@ -4,6 +4,20 @@ import { CONFIG_TOKEN, type AppConfig } from '../../config/configuration';
 
 /** Límite de WhatsApp para el cuerpo de un mensaje de texto. */
 export const WHATSAPP_TEXT_LIMIT = 4096;
+/** Límite de WhatsApp para el pie de una foto. */
+export const WHATSAPP_CAPTION_LIMIT = 1024;
+
+/** Un archivo que mandó el cliente, descargado de Meta. */
+export interface MediaFile {
+  data: Buffer;
+  mime: string;
+}
+
+interface GraphMediaResponse {
+  url?: string;
+  mime_type?: string;
+  file_size?: number;
+}
 
 interface GraphSendResponse {
   messages?: Array<{ id?: string }>;
@@ -43,6 +57,44 @@ export class GraphClient {
       ids.push(id);
     }
     return ids;
+  }
+
+  /**
+   * Manda una foto por su URL pública (Meta la descarga; solo JPEG o PNG). Devuelve el wamid, o null si Meta no la
+   * aceptó. Si después no la puede descargar, llega como estado "failed" al webhook.
+   */
+  async sendImage(auth: GraphAuth, to: string, link: string, caption?: string): Promise<string | null> {
+    const text = caption?.trim().slice(0, WHATSAPP_CAPTION_LIMIT);
+    return this.send(auth, {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to,
+      type: 'image',
+      image: { link, ...(text ? { caption: text } : {}) },
+    });
+  }
+
+  /**
+   * Descarga un archivo del cliente: primero su URL (dura unos minutos) y después el archivo, los dos con la llave del
+   * número. null si no existe, pesa más de `maxBytes` o Meta no responde.
+   */
+  async downloadMedia(auth: GraphAuth, mediaId: string, maxBytes: number): Promise<MediaFile | null> {
+    const headers = { authorization: `Bearer ${auth.accessToken}`, 'user-agent': 'mathyu-apis' };
+    const meta = await this.http.request<GraphMediaResponse>(`https://graph.facebook.com/${this.config.whatsapp.graphVersion}/${encodeURIComponent(mediaId)}`, {
+      upstream: 'whatsapp',
+      headers,
+      query: { phone_number_id: auth.phoneNumberId },
+      timeoutMs: 8_000,
+      retries: 1,
+    });
+    const url = meta.data?.url;
+    if (meta.status >= 400 || !url || (meta.data?.file_size ?? 0) > maxBytes) {
+      if (meta.status >= 400) this.logger.warn(`Graph ${meta.status} al buscar el archivo ${mediaId}`);
+      return null;
+    }
+    const file = await this.http.request<Buffer>(url, { upstream: 'whatsapp-media', headers, parse: 'buffer', timeoutMs: 15_000, retries: 1 });
+    if (file.status >= 400 || !file.data?.length || file.data.length > maxBytes) return null;
+    return { data: file.data, mime: meta.data?.mime_type?.split(';')[0].trim() || 'image/jpeg' };
   }
 
   /** Doble check azul y "escribiendo…" (dura hasta la respuesta o ~25 s). Sin importancia si falla. */

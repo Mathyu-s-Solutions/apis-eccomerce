@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
 /**
@@ -107,11 +108,34 @@ export function parseEach<T>(schema: z.ZodType<T>, items: unknown[] | undefined)
   return out;
 }
 
+/** Una imagen del cliente: la IA la ve y la puede pasar a una herramienta por su referencia. */
+export interface InboundMedia {
+  /** Id del archivo en Meta (se descarga con la llave del número). */
+  id: string;
+  mime: string;
+}
+
+/** La imagen del mensaje: una foto, o un documento que es una imagen. Los stickers no cuentan. */
+export function inboundMedia(msg: InboundMessage): InboundMedia | null {
+  if (msg.type === 'image' && msg.image?.id) return { id: msg.image.id, mime: msg.image.mime_type ?? 'image/jpeg' };
+  if (msg.type === 'document' && msg.document?.id && msg.document.mime_type?.startsWith('image/')) {
+    return { id: msg.document.id, mime: msg.document.mime_type };
+  }
+  return null;
+}
+
+/** Cómo la IA nombra una imagen del chat (corta, estable y sin el id de Meta). */
+export function mediaRef(messageId: string): string {
+  return `foto_${createHash('sha256').update(messageId).digest('hex').slice(0, 8)}`;
+}
+export const MEDIA_REF = /^foto_[0-9a-f]{8}$/;
+
 /**
  * El mensaje del cliente como texto para la IA. null: no hay nada que responder (una reacción).
- * Lo que la IA no puede ver ni oír (audio, imagen) se describe para que lo diga y pida texto.
+ * Las imágenes llevan su referencia (`ref`); lo que la IA no puede oír ni ver (audio, video) se
+ * describe para que lo diga y pida texto.
  */
-export function inboundText(msg: InboundMessage): string | null {
+export function inboundText(msg: InboundMessage, ref?: string): string | null {
   const caption = (m?: { caption?: string }) => (m?.caption?.trim() ? `: ${m.caption.trim()}` : '');
   let text: string | null;
   switch (msg.type) {
@@ -128,13 +152,15 @@ export function inboundText(msg: InboundMessage): string | null {
       text = msg.button?.text ?? msg.button?.payload ?? '[El cliente tocó un botón]';
       break;
     case 'image':
-      text = `[El cliente envió una imagen${caption(msg.image)}]`;
+      text = `[El cliente envió una imagen${ref ? ` (${ref})` : ''}${caption(msg.image)}]`;
       break;
     case 'video':
       text = `[El cliente envió un video${caption(msg.video)}]`;
       break;
     case 'document':
-      text = `[El cliente envió un documento${msg.document?.filename ? ` (${msg.document.filename})` : ''}${caption(msg.document)}]`;
+      text = ref
+        ? `[El cliente envió una imagen como archivo (${ref})${caption(msg.document)}]`
+        : `[El cliente envió un documento${msg.document?.filename ? ` (${msg.document.filename})` : ''}${caption(msg.document)}]`;
       break;
     case 'audio':
       text = '[El cliente envió un audio de voz; no puedes escucharlo]';
