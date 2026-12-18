@@ -4,7 +4,7 @@ import { NextResponse } from 'next/server';
 import { redirect } from 'next/navigation';
 import type { Prisma } from '@prisma/client';
 import { prisma } from './db';
-import { getCurrentUser, isAdminEmail, type CurrentUser } from './current-user';
+import { getCurrentUser, isAdminEmail, redirectToLogin, type CurrentUser } from './current-user';
 import { r2Configured, uploadProof } from './r2';
 import { currentPeriod } from './period';
 import { getClientDaily, REQUEST_LOG_DAYS, type DailyUsage } from './daily-usage';
@@ -52,7 +52,7 @@ export function isUniqueViolation(err: unknown): boolean {
  */
 export async function assertAdmin(): Promise<void> {
   const user = await getCurrentUser();
-  if (!user) redirect('/login');
+  if (!user) return redirectToLogin();
   if (!user.isAdmin) redirect('/dashboard');
 }
 

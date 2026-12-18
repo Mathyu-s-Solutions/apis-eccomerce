@@ -1,8 +1,7 @@
 import type { ReactNode } from 'react';
 import type { Metadata } from 'next';
-import { redirect } from 'next/navigation';
 import { Boxes } from 'lucide-react';
-import { getCurrentUser } from '@/lib/current-user';
+import { getCurrentUser, redirectToLogin } from '@/lib/current-user';
 import { HUB } from '@/lib/brands';
 import { NO_INDEX, siteIcons } from '@/lib/seo';
 import { Sidebar } from '@/components/dashboard/sidebar';
@@ -19,7 +18,7 @@ export const metadata: Metadata = {
 
 export default async function DashboardLayout({ children }: { children: ReactNode }) {
   const user = await getCurrentUser();
-  if (!user) redirect('/login');
+  if (!user) return redirectToLogin();
 
   return (
     <PanelFrame>

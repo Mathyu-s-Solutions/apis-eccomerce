@@ -1,8 +1,10 @@
 import 'server-only';
 import { cache } from 'react';
+import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { prisma } from './db';
 import { getSession } from './session';
+import { PATH_HEADER, authPath } from './safe-next';
 
 export interface CurrentUser {
   id: string;
@@ -61,6 +63,16 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
  */
 export async function requireUser(): Promise<CurrentUser> {
   const user = await getCurrentUser();
-  if (!user) redirect('/login');
+  if (!user) return redirectToLogin();
   return user;
+}
+
+/**
+ * Manda a /login con ?next= la ruta que se abrió (la anota proxy.ts), para que tras
+ * ingresar vuelva ahí: p. ej. "Validar en el admin" del correo de pago abre
+ * /admin/payments, y antes el login terminaba en /dashboard.
+ */
+export async function redirectToLogin(): Promise<never> {
+  const path = (await headers()).get(PATH_HEADER);
+  redirect(authPath(path));
 }
