@@ -1,5 +1,6 @@
 import 'server-only';
 import { cache } from 'react';
+import { redirect } from 'next/navigation';
 import { prisma } from './db';
 import { getSession } from './session';
 
@@ -50,3 +51,16 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
     isAdmin,
   };
 });
+
+/**
+ * El usuario de la sesión, o redirige a /login. Para las páginas del panel: el layout ya
+ * redirige, pero Next renderiza la página en paralelo con el layout (y sola al navegar
+ * dentro del panel, sin volver a pasar por el layout), así que la página no puede dar por
+ * hecho que hay usuario. Sin esto, una sesión vencida o la base sin responder tumbaban
+ * /dashboard y /dashboard/billing con "Cannot read properties of null (reading 'id')".
+ */
+export async function requireUser(): Promise<CurrentUser> {
+  const user = await getCurrentUser();
+  if (!user) redirect('/login');
+  return user;
+}
