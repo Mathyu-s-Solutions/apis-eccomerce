@@ -136,14 +136,19 @@ export class StatusService {
       },
       {
         // Una guía que no existe: si el servicio y la apikey pública funcionan, Olva responde
-        // 404 "Información no encontrada" (con una apikey vencida sería 403).
+        // 404 "Información no encontrada" (con una apikey vencida sería 403). Un `success: false`
+        // con otro código es un error de su sistema (su base trabada), aunque venga con HTTP 200.
         id: 'olva-tracking',
         run: async (signal) => {
           const url = new URL(`${olva.trackingBase}/webservice/rest/getTrackingInformation`);
           url.search = new URLSearchParams({ tracking: '1', emision: '26', apikey: olva.trackingApiKey, details: '1' }).toString();
           const res = await get(url, signal, { origin: 'https://tracking.olvaexpress.pe', referer: 'https://tracking.olvaexpress.pe/' });
           const body = await json(res);
-          if (res.status === 200 || (res.status === 404 && Number(body?.code) === 404)) return;
+          if (res.status === 404 && Number(body?.code) === 404) return;
+          if (body?.success === false) {
+            throw new ProbeError('Olva respondió con un error de su sistema', { cause: new Error(String(body.msg ?? '').slice(0, 300)) });
+          }
+          if (res.status === 200) return;
           throw new ProbeError(`HTTP ${res.status}`);
         },
       },
