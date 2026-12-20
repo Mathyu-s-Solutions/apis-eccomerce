@@ -246,6 +246,52 @@ describe.skipIf(!url)('SUNAT: documentos (Postgres)', () => {
     expect(await prisma.sunatDocument.findUnique({ where: { id: invoice.id } })).toMatchObject({ status: 'ACEPTADO', voidedById: null });
   }, 20_000);
 
+  it('un ticket sin constancia no es un rechazo: el resumen sigue PENDIENTE y se vuelve a consultar', async () => {
+    const co = await company();
+    const sent = await documents.emit(co, boleta({ serie: 'B081' }));
+    // SUNAT respondió el ticket sin constancia: no dijo que lo rechazara.
+    tickets = [() => ({ statusCode: '0' })];
+    const rc = await documents.void(co, VoidedSchema.parse({ documento_afectado: { documento: 'boleta', serie: 'B081', numero: 1 } }));
+    expect(rc).toMatchObject({ type: 'RC', status: 'PENDIENTE', sunatCode: null });
+    expect(rc.nextCheckAt).toBeInstanceOf(Date);
+    expect(await prisma.sunatDocument.findUnique({ where: { id: sent.id } })).toMatchObject({ status: 'ACEPTADO' });
+    // Al volver a preguntar, SUNAT ya lo aceptó: la boleta queda anulada.
+    expect(await documents.status(co, { documento: 'resumen_diario', serie: rc.series, numero: rc.number })).toMatchObject({ status: 'ACEPTADO' });
+    expect(await prisma.sunatDocument.findUnique({ where: { id: sent.id } })).toMatchObject({ status: 'ANULADO', voidedById: rc.id });
+
+    // "99" (procesado con errores) sin constancia sí es un rechazo.
+    await documents.emit(co, boleta({ serie: 'B081' }));
+    tickets = [() => ({ statusCode: '99' })];
+    expect(await documents.void(co, VoidedSchema.parse({ documento_afectado: { documento: 'boleta', serie: 'B081', numero: 2 } }))).toMatchObject({ status: 'RECHAZADO', sunatCode: '99' });
+  });
+
+  it('una baja repetida del mismo comprobante devuelve la que está en curso en vez de mandar otra', async () => {
+    const co = await company();
+    await documents.emit(co, boleta({ serie: 'B082' }));
+    const second = await documents.emit(co, boleta({ serie: 'B082' }));
+    const one = VoidedSchema.parse({ documento_afectado: { documento: 'boleta', serie: 'B082', numero: 1 } });
+    tickets = Array.from({ length: 5 }, () => () => ({ statusCode: '98' }));
+    const first = await documents.void(co, one);
+    expect(first).toMatchObject({ type: 'RC', status: 'PENDIENTE' });
+    // El cliente reintenta (o el cajero vuelve a apretar): se consulta la misma baja, no se manda otra.
+    const again = await documents.void(co, one);
+    expect(again.id).toBe(first.id);
+    expect(calls.sendSummary).toHaveLength(1);
+    expect(calls.getStatus).toHaveLength(5);
+    // Una baja que incluye ese comprobante y otro más choca con la que está en curso.
+    const both = VoidedSchema.parse({ documentos_afectados: [{ documento: 'boleta', serie: 'B082', numero: 1 }, { documento: 'boleta', serie: 'B082', numero: 2 }] });
+    await expect(documents.void(co, both)).rejects.toThrow(ConflictException);
+    expect(calls.sendSummary).toHaveLength(1);
+
+    // Dos pedidos a la vez: solo uno llega a SUNAT y los dos responden con esa baja.
+    const two = VoidedSchema.parse({ documento_afectado: { documento: 'boleta', serie: 'B082', numero: 2 } });
+    const [a, b] = await Promise.all([documents.void(co, two), documents.void(co, two)]);
+    expect(a.id).toBe(b.id);
+    expect(calls.sendSummary).toHaveLength(2);
+    const summaries = await prisma.sunatDocument.findMany({ where: { companyId: co.id, type: 'RC' } });
+    expect(summaries.filter((r) => JSON.stringify(r.input).includes(second.id))).toHaveLength(1);
+  }, 20_000);
+
   it('resumen diario: informa boletas retenidas y anula las aceptadas', async () => {
     const co = await company();
     const held = await documents.emit(co, boleta(), { hold: true });

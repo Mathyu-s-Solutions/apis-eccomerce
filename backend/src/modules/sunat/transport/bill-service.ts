@@ -59,6 +59,15 @@ export interface TicketStatus {
 
 const parser = new XMLParser({ removeNSPrefix: true, ignoreAttributes: true, parseTagValue: false });
 
+/**
+ * Estado de un ticket sin ceros a la izquierda. Producción a veces responde "0098" o "0099" en vez de "98" o "99":
+ * tomado tal cual, un ticket en proceso parecía un envío terminado sin constancia.
+ */
+export function ticketStatusCode(raw: unknown): string {
+  const code = String(raw ?? '').trim();
+  return /^\d+$/.test(code) ? String(Number(code)) : code;
+}
+
 function envelope(sol: SolCredentials, body: string): string {
   return (
     '<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:ser="http://service.sunat.gob.pe" xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd">' +
@@ -120,7 +129,7 @@ export class BillServiceClient {
     const status = res?.getStatusResponse?.status;
     if (!status) throw new SunatUnavailable('SUNAT respondió sin estado a getStatus');
     return {
-      statusCode: String(status.statusCode ?? '').trim(),
+      statusCode: ticketStatusCode(status.statusCode),
       content: status.content ? Buffer.from(String(status.content), 'base64') : undefined,
     };
   }
