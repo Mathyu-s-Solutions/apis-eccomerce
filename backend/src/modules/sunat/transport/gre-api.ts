@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { SolCredentials, SunatEnvironment } from './bill-service';
-import { SunatFault, SunatUnavailable } from './bill-service';
+import { SunatFault, SunatUnavailable, ticketStatusCode } from './bill-service';
 
 /**
  * API REST de SUNAT para guías de remisión electrónicas (GRE). En beta se usa
@@ -58,7 +58,7 @@ export class GreApiClient {
 
   async status(env: SunatEnvironment, cred: GreCredentials, ticket: string): Promise<GreStatus> {
     const res = await this.call(env, cred, 'GET', `/contribuyente/gem/comprobantes/envios/${encodeURIComponent(ticket)}`);
-    const code = String(res?.codRespuesta ?? '').trim();
+    const code = ticketStatusCode(res?.codRespuesta);
     if (!code) throw new SunatUnavailable('SUNAT respondió sin estado a la consulta del ticket');
     return {
       code,
