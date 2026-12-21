@@ -2,7 +2,7 @@ import { after, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/current-user';
 import { r2Configured, uploadProof } from '@/lib/r2';
-import { ANNUAL_MONTHS, annualPrice, getBundle, getPlan, isAnnualCycle, PRODUCT_NAME, purchaseOf, type PaymentItem } from '@/lib/plans';
+import { ANNUAL_MONTHS, annualPrice, getBundle, getPlan, isAnnualCycle, MAX_PROOFS, PRODUCT_NAME, proofsNeeded, purchaseOf, YAPE_MAX_PEN, type PaymentItem } from '@/lib/plans';
 import { paymentLabel } from '@/lib/subscriptions';
 import { upgradeQuote, upgradeTotal } from '@/lib/upgrade';
 import { formatDate } from '@/lib/utils';
@@ -45,7 +45,7 @@ export async function POST(request: Request) {
   // Yape y Plin pagan al mismo número (y al mismo QR): un solo método.
   const method = 'yape_plin';
   const operationCode = String(form.get('operationCode') ?? '').trim() || null;
-  const proof = form.get('proof');
+  const proofs = form.getAll('proof');
 
   // Qué se compra: los planes que activa, el monto y cómo se guarda.
   let purchase: { product: string; plan: string; name: string; amountPen: number; monthlyLimit: number | null; items: PaymentItem[] };
@@ -90,21 +90,43 @@ export async function POST(request: Request) {
     };
   }
 
-  if (!(proof instanceof File) || proof.size === 0) {
-    return NextResponse.json({ message: 'Sube la foto del comprobante' }, { status: 400 });
+  // Una captura por cada operación de Yape o Plin (hasta S/ 500 cada una): un pago
+  // mayor, como un plan anual, llega en varias (lib/plans.ts, proofsNeeded).
+  const files = proofs.filter((f): f is File => f instanceof File && f.size > 0);
+  const needed = proofsNeeded(purchase.amountPen);
+  if (files.length === 0) {
+    return NextResponse.json({ message: needed > 1 ? `Sube las ${needed} capturas del pago` : 'Sube la foto del comprobante' }, { status: 400 });
   }
-  if (proof.size > MAX_BYTES) {
-    return NextResponse.json({ message: 'El archivo supera los 5 MB' }, { status: 400 });
+  if (files.length < needed) {
+    return NextResponse.json(
+      { message: `Este pago va en ${needed} operaciones de Yape o Plin (hasta S/ ${YAPE_MAX_PEN} cada una): sube las ${needed} capturas` },
+      { status: 400 },
+    );
   }
-  if (!ALLOWED.includes(proof.type)) {
-    return NextResponse.json({ message: 'Formato no permitido (usa JPG, PNG, WEBP o PDF)' }, { status: 400 });
+  if (files.length > MAX_PROOFS) {
+    return NextResponse.json({ message: `Sube como máximo ${MAX_PROOFS} capturas` }, { status: 400 });
+  }
+  for (const [i, file] of files.entries()) {
+    const which = files.length > 1 ? `La captura ${i + 1}` : 'El archivo';
+    if (file.size > MAX_BYTES) return NextResponse.json({ message: `${which} supera los 5 MB` }, { status: 400 });
+    if (!ALLOWED.includes(file.type)) {
+      return NextResponse.json({ message: `${which} tiene un formato no permitido (usa JPG, PNG, WEBP o PDF)` }, { status: 400 });
+    }
   }
 
-  const bytes = Buffer.from(await proof.arrayBuffer());
+  const uploads = await Promise.all(files.map(async (f) => ({ mime: f.type, bytes: Buffer.from(await f.arrayBuffer()) })));
+  const [first, ...extra] = uploads;
+  // Al dueño le llegan todas las capturas adjuntas.
+  const attachments = uploads.map((u, i) => ({
+    filename: `comprobante${uploads.length > 1 ? `-${i + 1}` : ''}.${PROOF_EXT[u.mime] ?? 'bin'}`,
+    content: u.bytes,
+  }));
+  const notice = () => {
+    const { subject, html } = paymentReceivedEmail({ user, purchase, method, operationCode, proofs: uploads.length });
+    return notifyOwner(subject, html, attachments);
+  };
 
   // Subir a R2 si está configurado; si falla, guardar en la BD (fallback).
-  let proofKey: string | null = null;
-  const proofData = bytes;
   if (r2Configured()) {
     // Creamos el registro primero para tener el id como clave en R2.
     const draft = await prisma.payment.create({
@@ -117,22 +139,20 @@ export async function POST(request: Request) {
         items: purchase.items as unknown as object[],
         method,
         operationCode,
-        proofMime: proof.type,
+        proofMime: first.mime,
         proofData: Buffer.alloc(0),
         status: 'pending',
       },
     });
     try {
-      proofKey = await uploadProof(draft.id, bytes, proof.type);
+      const proofKey = await uploadProof(draft.id, first.bytes, first.mime);
       await prisma.payment.update({ where: { id: draft.id }, data: { proofKey } });
     } catch {
       // R2 falló: actualizamos con los bytes en la BD para no perder el comprobante.
-      await prisma.payment.update({ where: { id: draft.id }, data: { proofData: bytes } });
+      await prisma.payment.update({ where: { id: draft.id }, data: { proofData: first.bytes } });
     }
-    after(async () => {
-      const { subject, html } = paymentReceivedEmail({ user, purchase, method, operationCode });
-      await notifyOwner(subject, html, [{ filename: `comprobante.${PROOF_EXT[proof.type] ?? 'bin'}`, content: bytes }]);
-    });
+    await saveExtraProofs(draft.id, extra, true);
+    after(notice);
     return NextResponse.json({ ok: true, id: draft.id });
   }
 
@@ -146,20 +166,38 @@ export async function POST(request: Request) {
       items: purchase.items as unknown as object[],
       method,
       operationCode,
-      proofMime: proof.type,
-      proofData,
-      proofKey,
+      proofMime: first.mime,
+      proofData: first.bytes,
       status: 'pending',
     },
   });
+  await saveExtraProofs(payment.id, extra, false);
 
-  // El aviso al dueño (con el comprobante adjunto) sale después de responder: el cliente no espera a Resend.
-  after(async () => {
-    const { subject, html } = paymentReceivedEmail({ user, purchase, method, operationCode });
-    await notifyOwner(subject, html, [{ filename: `comprobante.${PROOF_EXT[proof.type] ?? 'bin'}`, content: bytes }]);
-  });
+  // El aviso al dueño (con los comprobantes adjuntos) sale después de responder: el cliente no espera a Resend.
+  after(notice);
 
   return NextResponse.json({ ok: true, id: payment.id });
+}
+
+/**
+ * La segunda captura en adelante (payment_proofs, position 1, 2…): en R2 si está
+ * configurado (`proofs/{id}-2`…) y, si no o si falla, sus bytes en la BD.
+ */
+async function saveExtraProofs(paymentId: string, extra: { mime: string; bytes: Buffer }[], r2: boolean): Promise<void> {
+  for (const [i, proof] of extra.entries()) {
+    const position = i + 1;
+    let key: string | null = null;
+    if (r2) {
+      try {
+        key = await uploadProof(paymentId, proof.bytes, proof.mime, position + 1);
+      } catch {
+        key = null;
+      }
+    }
+    await prisma.paymentProof.create({
+      data: { paymentId, position, mime: proof.mime, key, data: key ? Buffer.alloc(0) : proof.bytes },
+    });
+  }
 }
 
 const PROOF_EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' };

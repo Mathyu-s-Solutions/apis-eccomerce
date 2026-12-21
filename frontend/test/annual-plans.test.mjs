@@ -17,7 +17,11 @@ const {
   annualOfferLabel,
   annualPrice,
   isAnnualCycle,
+  MAX_PROOFS,
+  proofsNeeded,
   purchaseOf,
+  splitPayment,
+  YAPE_MAX_PEN,
 } = await import('../src/lib/plans.ts');
 const { addMonthsKeepingDay, endOfLimaDay, monthsUntil, renewedExpiry } = await import('../src/lib/renewal.ts');
 const { upgradeQuote, upgradeTotal } = await import('../src/lib/upgrade.ts');
@@ -111,4 +115,31 @@ test('renovar el mismo plan (mensual o anual) no es un cambio de plan', () => {
   const now = new Date('2026-12-21T05:00:00Z');
   const subs = [{ product: 'shalom', plan: 'basico', expiresAt: addMonthsKeepingDay(now, 1), annual: false }];
   assert.equal(upgradeQuote(subs, purchaseOf('plan:shalom:basico'), now), null);
+});
+
+test('Yape y Plin pagan hasta S/ 500 por operación: una captura por cada una', () => {
+  assert.equal(YAPE_MAX_PEN, 500);
+  assert.equal(proofsNeeded(25), 1);
+  assert.equal(proofsNeeded(500), 1);
+  assert.equal(proofsNeeded(501), 2);
+  assert.equal(proofsNeeded(649), 2);
+  assert.equal(proofsNeeded(1000), 2);
+  assert.equal(proofsNeeded(1199), 3);
+  assert.equal(proofsNeeded(0), 1, 'siempre al menos una');
+  assert.equal(proofsNeeded(100_000), MAX_PROOFS, 'con un tope');
+});
+
+test('el pago se parte en operaciones de hasta S/ 500 que suman el total', () => {
+  assert.deepEqual(splitPayment(275), [275]);
+  assert.deepEqual(splitPayment(500), [500]);
+  assert.deepEqual(splitPayment(649), [500, 149]);
+  assert.deepEqual(splitPayment(1199), [500, 500, 199]);
+  for (const p of allPurchases()) {
+    for (const amount of [p.pricedPen, p.annualPen]) {
+      const parts = splitPayment(amount);
+      assert.equal(parts.reduce((a, b) => a + b, 0), amount, `${p.value}: ${amount}`);
+      assert.ok(parts.every((n) => n > 0 && n <= YAPE_MAX_PEN), `${p.value}: ${parts}`);
+      if (amount <= YAPE_MAX_PEN * MAX_PROOFS) assert.equal(parts.length, proofsNeeded(amount), `${p.value}: ${amount}`);
+    }
+  }
 });

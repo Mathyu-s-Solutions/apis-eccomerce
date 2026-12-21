@@ -7,12 +7,20 @@ import { Download, Loader2, Smartphone, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, Input, Label, Select, Alert } from '@/components/ui/primitives';
 import { Segmented } from '@/components/admin/segmented';
-import { ANNUAL_MONTHS, annualOfferLabel } from '@/lib/plans';
+import { ANNUAL_MONTHS, annualOfferLabel, proofsNeeded, splitPayment, YAPE_MAX_PEN } from '@/lib/plans';
 import { formatSoles } from '@/lib/utils';
 import { formatPhone, SUPPORT_WHATSAPP, supportWhatsappHref } from '@/lib/whatsapp';
 
 /** QR de Yape: Plin también lo lee (los QR de Yape y Plin son interoperables). */
 const PAY_QR = '/pay/yape-qr.png';
+/** Lo que pueden pesar juntas las capturas (el servidor recibe hasta ~4,5 MB por envío). */
+const MAX_TOTAL_BYTES = 4 * 1024 * 1024;
+
+/** "S/ 500 y S/ 149", "S/ 500, S/ 500 y S/ 199". */
+function partsText(amountPen: number): string {
+  const parts = splitPayment(amountPen).map((n) => formatSoles(n));
+  return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} y ${parts.at(-1)}` : parts[0];
+}
 
 /** Cómo se paga algo: por un mes o por un año (plan anual). */
 export interface PaymentOption {
@@ -60,19 +68,29 @@ export function PaymentForm({ choices, initial, initialAnnual = false, number, p
   const [choiceValue, setChoiceValue] = useState(initial);
   const [annual, setAnnual] = useState(initialAnnual);
   const [operationCode, setOperationCode] = useState('');
-  const [file, setFile] = useState<File | null>(null);
+  // Una captura por cada operación de Yape o Plin (hasta S/ 500 cada una).
+  const [files, setFiles] = useState<(File | null)[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
 
   const choice = choices.find((c) => c.value === choiceValue);
   const option = choice ? (annual ? choice.annual : choice.monthly) : undefined;
+  const needed = option ? proofsNeeded(option.amountPen) : 1;
   const groups = [...new Set(choices.map((c) => c.group))];
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    if (!file) { setError('Sube la foto del comprobante'); return; }
+    const chosen = Array.from({ length: needed }, (_, i) => files[i] ?? null);
+    if (chosen.some((f) => !f)) {
+      setError(needed > 1 ? `Sube las ${needed} capturas, una por cada Yape o Plin` : 'Sube la foto del comprobante');
+      return;
+    }
+    if (chosen.reduce((n, f) => n + (f?.size ?? 0), 0) > MAX_TOTAL_BYTES) {
+      setError('Las capturas pesan más de 4 MB en total: usa capturas de pantalla del Yape, que pesan menos que una foto.');
+      return;
+    }
     setLoading(true);
     try {
       const fd = new FormData();
@@ -84,7 +102,7 @@ export function PaymentForm({ choices, initial, initialAnnual = false, number, p
       }
       fd.set('cycle', annual ? 'anual' : 'mensual');
       fd.set('operationCode', operationCode);
-      fd.set('proof', file);
+      for (const f of chosen) if (f) fd.append('proof', f);
       const res = await fetch('/api/payments', { method: 'POST', body: fd });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) { setError(data.message ?? 'No se pudo registrar el pago'); return; }
@@ -158,33 +176,51 @@ export function PaymentForm({ choices, initial, initialAnnual = false, number, p
           </div>
         </div>
 
+        {needed > 1 && option && (
+          <Alert>
+            <b>Paga en {needed} operaciones:</b> Yape y Plin dejan pagar hasta {formatSoles(YAPE_MAX_PEN)} por operación. Haz {needed} pagos que sumen {formatSoles(option.amountPen)}
+            {' '}(por ejemplo, {partsText(option.amountPen)}) y sube la captura de cada uno.
+          </Alert>
+        )}
+
         {option && choice && <OptionNote option={option} annual={annual} monthlyQuota={choice.monthlyQuota} />}
 
         <div>
-          <Label htmlFor="op">Número de operación (opcional)</Label>
-          <Input id="op" value={operationCode} onChange={(e) => setOperationCode(e.target.value)} placeholder="Ej. 01234567" />
+          <Label htmlFor="op">{needed > 1 ? 'Números de operación (opcional)' : 'Número de operación (opcional)'}</Label>
+          <Input id="op" value={operationCode} onChange={(e) => setOperationCode(e.target.value)} placeholder={needed > 1 ? 'Ej. 01234567, 01234568' : 'Ej. 01234567'} />
         </div>
 
-        <div>
-          <Label htmlFor="proof">Comprobante (foto o PDF)</Label>
-          <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-dashed border-[var(--border)] px-4 py-5 hover:bg-[var(--surface)]">
-            <Upload size={18} className="text-[var(--muted)]" />
-            <span className="text-sm text-[var(--muted)]">{file ? file.name : 'Haz clic para subir tu captura del pago'}</span>
-            <input
-              id="proof"
-              type="file"
-              accept="image/jpeg,image/png,image/webp,application/pdf"
-              className="hidden"
-              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-            />
-          </label>
+        <div className="space-y-3">
+          {Array.from({ length: needed }, (_, i) => (
+            <div key={i}>
+              <Label htmlFor={`proof-${i}`}>{needed > 1 ? `Captura ${i + 1} de ${needed} (foto o PDF)` : 'Comprobante (foto o PDF)'}</Label>
+              <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-dashed border-[var(--border)] px-4 py-5 hover:bg-[var(--surface)]">
+                <Upload size={18} className="text-[var(--muted)]" />
+                <span className="text-sm text-[var(--muted)]">{files[i]?.name ?? (needed > 1 ? `Haz clic para subir la captura del pago ${i + 1}` : 'Haz clic para subir tu captura del pago')}</span>
+                <input
+                  id={`proof-${i}`}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,application/pdf"
+                  className="hidden"
+                  onChange={(e) => {
+                    const picked = e.target.files?.[0] ?? null;
+                    setFiles((prev) => {
+                      const next = [...prev];
+                      next[i] = picked;
+                      return next;
+                    });
+                  }}
+                />
+              </label>
+            </div>
+          ))}
         </div>
 
         {error && <Alert tone="error">{error}</Alert>}
 
         <Button type="submit" disabled={loading}>
           {loading ? <Loader2 size={16} className="animate-spin" /> : null}
-          Enviar comprobante
+          {needed > 1 ? 'Enviar capturas' : 'Enviar comprobante'}
         </Button>
       </form>
     </Card>

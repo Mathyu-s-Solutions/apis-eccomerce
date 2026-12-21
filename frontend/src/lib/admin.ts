@@ -110,6 +110,8 @@ export interface PaymentView {
   reviewedAt: string | null;
   reviewedBy: string | null;
   proof: 'image' | 'pdf' | null;
+  /** Las demás capturas de un pago en varias operaciones (Yape y Plin: hasta S/ 500 cada una); `n` = 2, 3… */
+  extraProofs: { n: number; kind: 'image' | 'pdf' }[];
   user: { id: string; email: string; name: string | null };
 }
 
@@ -234,7 +236,7 @@ export const getClient = cache(async (id: string): Promise<ClientDetail | null> 
       where: { userId: id },
       orderBy: { createdAt: 'desc' },
       omit: { proofData: true },
-      include: { user: { select: { id: true, email: true, name: true } } },
+      include: { user: { select: { id: true, email: true, name: true } }, proofs: proofsSelect },
     }),
     prisma.planUsage.findMany({ where: { userId: id, period: { in: periods } } }),
   ]);
@@ -421,10 +423,16 @@ export async function getRecentFailures(hours = 24): Promise<FailureGroup[]> {
 
 // ---------- Pagos ----------
 
+/** Las capturas extra de un pago en varias operaciones de Yape o Plin (sin los bytes). */
+const proofsSelect = { select: { position: true, mime: true }, orderBy: { position: 'asc' } } as const;
+
+const proofKind = (mime: string): 'image' | 'pdf' => (mime === 'application/pdf' ? 'pdf' : 'image');
+
 function paymentView(p: {
   id: string; product: string; plan: string; amountPen: number; monthlyLimit: number | null; items: Prisma.JsonValue;
   method: string; operationCode: string | null; status: string; note: string | null; createdAt: Date;
   reviewedAt: Date | null; reviewedBy: string | null; proofMime: string;
+  proofs?: { position: number; mime: string }[];
   user: { id: string; email: string; name: string | null };
 }): PaymentView {
   return {
@@ -440,7 +448,8 @@ function paymentView(p: {
     reviewedAt: p.reviewedAt?.toISOString() ?? null,
     reviewedBy: p.reviewedBy,
     // Los que registra el admin a mano pueden no traer comprobante.
-    proof: !p.proofMime ? null : p.proofMime === 'application/pdf' ? 'pdf' : 'image',
+    proof: !p.proofMime ? null : proofKind(p.proofMime),
+    extraProofs: (p.proofs ?? []).map((x) => ({ n: x.position + 1, kind: proofKind(x.mime) })),
     user: p.user,
   };
 }
@@ -466,7 +475,7 @@ export async function listPayments(filter: PaymentFilter, q = '', take = 300): P
     // Los pendientes, del más antiguo (el que más espera) al más nuevo.
     orderBy: { createdAt: filter === 'pending' ? 'asc' : 'desc' },
     omit: { proofData: true },
-    include: { user: { select: { id: true, email: true, name: true } } },
+    include: { user: { select: { id: true, email: true, name: true } }, proofs: proofsSelect },
     take,
   });
   return payments.map(paymentView);

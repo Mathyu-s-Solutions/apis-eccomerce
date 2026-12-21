@@ -303,6 +303,26 @@ export const PAYMENT_METHODS: Record<string, string> = {
   efectivo: 'Efectivo',
 };
 
+/** Lo más que Yape y Plin dejan pagar en una operación, en soles. */
+export const YAPE_MAX_PEN = 500;
+/** Capturas que se piden como máximo en un pago (un monto mayor se coordina por WhatsApp). */
+export const MAX_PROOFS = 10;
+
+/**
+ * Capturas que sube el cliente por un pago: una por cada operación de Yape o Plin, que
+ * llega hasta S/ 500. Un plan anual de S/ 649 se paga en dos operaciones: dos capturas.
+ */
+export function proofsNeeded(amountPen: number): number {
+  return Math.min(MAX_PROOFS, Math.max(1, Math.ceil(amountPen / YAPE_MAX_PEN)));
+}
+
+/** Cómo partir un pago en operaciones de Yape o Plin: S/ 649 → [500, 149]. */
+export function splitPayment(amountPen: number): number[] {
+  const parts: number[] = [];
+  for (let left = amountPen; left > 0; left -= YAPE_MAX_PEN) parts.push(Math.min(YAPE_MAX_PEN, left));
+  return parts.length ? parts : [amountPen];
+}
+
 /** Pagos de antes de unir Yape y Plin: solo para mostrarlos. */
 const LEGACY_PAYMENT_METHODS: Record<string, string> = { yape: 'Yape', plin: 'Plin' };
 

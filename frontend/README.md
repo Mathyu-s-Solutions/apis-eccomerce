@@ -22,6 +22,11 @@ según el dominio, el **sitio central** (todas las APIs) y la landing de cada AP
   los avisos de vencimiento y la encuesta de salida le ofrecen renovar por un año
   (`?ciclo=anual`), y un cambio a un plan mayor cobra la diferencia a precio anual por
   todos los meses que le quedan (`src/lib/upgrade.ts`). La cuota sigue siendo mensual.
+- **Pagos de más de S/ 500** (`YAPE_MAX_PEN`, `proofsNeeded` en `src/lib/plans.ts`): Yape
+  y Plin dejan pagar hasta S/ 500 por operación, así que el cliente paga en varias
+  operaciones y sube una captura de cada una. La primera va en `payments` y las demás
+  en `payment_proofs` (R2 `proofs/{id}-2`…); el admin las ve todas en el pago y le
+  llegan adjuntas en el correo de pago por validar.
 
 ## Panel de admin (`/admin`)
 

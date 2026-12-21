@@ -81,10 +81,28 @@ model Payment {
   reviewedAt    DateTime? @map("reviewed_at")
   createdAt     DateTime  @default(now()) @map("created_at")
   user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  proofs        PaymentProof[]
 
   @@index([status])
   @@index([userId])
   @@map("payments")
+}
+
+// Capturas extra de un pago: Yape y Plin dejan pagar hasta S/ 500 por operación, así que
+// un pago mayor (p. ej. un plan anual) llega en varias operaciones, con una captura cada una.
+// La primera va en payments (proof_*); estas son la 2.ª en adelante (position 1, 2…).
+model PaymentProof {
+  id        String   @id @default(cuid())
+  paymentId String   @map("payment_id")
+  position  Int // 1 = segunda captura
+  mime      String
+  key       String? // objeto en R2 (proofs/{paymentId}-{position + 1}); null = bytes en `data`
+  data      Bytes
+  createdAt DateTime @default(now()) @map("created_at")
+  payment   Payment  @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@unique([paymentId, position])
+  @@map("payment_proofs")
 }
 
 model Subscription {

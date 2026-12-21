@@ -31,9 +31,12 @@ function sign(method: string, url: string, extra: Record<string, string> = {}, b
   return { ...h, authorization: `AWS4-HMAC-SHA256 Credential=${ACCESS_KEY}/${credentialScope},SignedHeaders=${signedHeaders},Signature=${signature}` };
 }
 
-/** Sube un comprobante a R2 y devuelve la clave del objeto (`proofs/{id}`). */
-export async function uploadProof(paymentId: string, data: Buffer, mime: string): Promise<string> {
-  const key = `proofs/${paymentId}`;
+/**
+ * Sube un comprobante a R2 y devuelve la clave del objeto: `proofs/{id}` la primera
+ * captura y `proofs/{id}-2`, `-3`… las demás de un pago en varias operaciones.
+ */
+export async function uploadProof(paymentId: string, data: Buffer, mime: string, number = 1): Promise<string> {
+  const key = number > 1 ? `proofs/${paymentId}-${number}` : `proofs/${paymentId}`;
   const url = `https://${ACCOUNT_ID}.r2.cloudflarestorage.com/${BUCKET}/${key}`;
   const bodyHash = createHash('sha256').update(data).digest('hex');
   const res = await fetch(url, {

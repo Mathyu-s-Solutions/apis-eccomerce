@@ -15,24 +15,31 @@ export interface EmailContent {
   html: string;
 }
 
-/** Al dueño: un cliente pagó con Yape/Plin y subió el comprobante (va adjunto). */
-export function paymentReceivedEmail({ user, purchase, method, operationCode }: {
+/**
+ * Al dueño: un cliente pagó con Yape/Plin y subió el comprobante (va adjunto). Un pago
+ * de más de S/ 500 llega en varias operaciones, con una captura cada una (`proofs`).
+ */
+export function paymentReceivedEmail({ user, purchase, method, operationCode, proofs = 1 }: {
   user: { email: string; name: string | null };
   purchase: { name: string; amountPen: number };
   method: string;
   operationCode: string | null;
+  proofs?: number;
 }): EmailContent {
   const who = user.name ? `${user.name} (${user.email})` : user.email;
   const row = (label: string, value: string) =>
     `<tr><td style="padding:4px 16px 4px 0;color:#475569">${label}</td><td style="padding:4px 0"><b>${value}</b></td></tr>`;
+  const uploaded = proofs > 1 ? `subió las ${proofs} capturas de sus operaciones (van adjuntas)` : 'subió su comprobante (va adjunto)';
+  const check = proofs > 1 ? `Revisa que las ${proofs} operaciones sumen el monto` : 'Revisa que el monto haya llegado';
   const body = `
-    <p style="margin:0 0 16px">${escapeHtml(who)} pagó con ${escapeHtml(paymentMethodLabel(method))} y subió su comprobante (va adjunto).</p>
+    <p style="margin:0 0 16px">${escapeHtml(who)} pagó con ${escapeHtml(paymentMethodLabel(method))} y ${uploaded}.</p>
     <table style="border-collapse:collapse;margin:0 0 8px">
       ${row('Compra', escapeHtml(purchase.name))}
       ${row('Monto', `S/ ${purchase.amountPen}`)}
+      ${proofs > 1 ? row('Capturas', String(proofs)) : ''}
       ${row('Nro. de operación', operationCode ? escapeHtml(operationCode) : '—')}
     </table>
-    <p style="margin:16px 0 0">Revisa que el monto haya llegado y apruébalo en el admin: al aprobarlo se activa su plan.</p>`;
+    <p style="margin:16px 0 0">${check} y apruébalo en el admin: al aprobarlo se activa su plan.</p>`;
   return {
     subject: `Pago por validar: S/ ${purchase.amountPen} de ${user.email} — ${purchase.name}`,
     html: emailLayout({ title: 'Nuevo pago por validar', body, action: { label: 'Validar en el admin', href: panelUrl('/admin/payments') }, support: false }),
