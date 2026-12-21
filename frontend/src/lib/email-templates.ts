@@ -2,6 +2,7 @@ import 'server-only';
 import type { Prisma } from '@prisma/client';
 import { emailLayout, escapeHtml, limaDate, panelUrl } from './email';
 import { BUNDLES, freePlan, getPlan, groupByBundle, paymentMethodLabel, PLANS, PRODUCT_NAME, PRODUCTS, type Product } from './plans';
+import { EXIT_REASONS, exitReasonLabel, type ExitReason } from './exit-reasons';
 import { paymentLabel } from './subscriptions';
 import { billingPath } from './urls';
 import { BRANDS, HUB } from './brands';
@@ -225,6 +226,72 @@ export function trialFeedbackEmail({ name, keys, usage }: {
         <p style="margin:0">Son mensuales y se pagan con Yape o Plin desde tu panel, sin tarjeta.</p>`,
       action: { label: 'Ver planes', href: panelUrl('/dashboard/billing') },
     }),
+  };
+}
+
+/** Los planes de un correo en una línea ("Shalom Plataforma y Olva Básico") y el último vencimiento. */
+export function expiredPlans(subs: { product: string; plan: string; expiresAt: Date }[]): { label: string; expiredAt: Date } {
+  const groups = planGroups(subs);
+  return {
+    label: joinEs(groups.map((g) => g.label)),
+    expiredAt: groups.reduce((max, g) => (g.expiresAt > max ? g.expiresAt : max), groups[0].expiresAt),
+  };
+}
+
+/**
+ * Al cliente que no renovó, 7 días después del vencimiento (lib/exit-survey.ts):
+ * lamentamos que se vaya y el motivo con un clic. Cada botón abre /encuesta con el
+ * motivo ya marcado; ahí puede dejar un comentario.
+ */
+export function exitSurveyEmail({ name, subs, reasonUrl }: {
+  name: string | null;
+  subs: { product: string; plan: string; expiresAt: Date }[];
+  reasonUrl: (reason: ExitReason) => string;
+}): EmailContent {
+  const groups = planGroups(subs);
+  const single = groups.length === 1 ? groups[0] : null;
+  const what = single
+    ? `tu plan <b>${escapeHtml(single.label)}</b> venció el <b>${limaDate(single.expiresAt)}</b> y no lo renovaste`
+    : `tus planes <b>${escapeHtml(joinEs(groups.map((g) => g.label)))}</b> vencieron y no los renovaste`;
+  const t = HUB.theme;
+  const buttons = EXIT_REASONS.map(
+    (r) => `<a href="${escapeHtml(reasonUrl(r.id))}" style="display:block;margin:0 0 8px;padding:11px 16px;border:1px solid ${t.tint};border-radius:8px;color:${t.foreground};text-decoration:none;font-weight:600">${escapeHtml(r.label)}</a>`,
+  ).join('');
+
+  return {
+    subject: single ? 'Lamentamos que no hayas renovado tu plan' : 'Lamentamos que no hayas renovado tus planes',
+    html: emailLayout({
+      title: '¿Nos cuentas por qué?',
+      body: `<p style="margin:0 0 12px">${hello(name)},</p>
+        <p style="margin:0 0 12px">Vimos que ${what}. Lamentamos que te vayas y nos ayudaría mucho saber por qué. ¿Nos cuentas con un clic?</p>
+        <div style="margin:0 0 16px">${buttons}</div>
+        <p style="margin:0 0 12px">Te toma unos segundos y leemos cada respuesta.</p>
+        <p style="margin:0">Tus API keys siguen funcionando con la cuota del plan gratis, y puedes <a href="${escapeHtml(panelUrl(single?.renew ?? '/dashboard/billing'))}" style="color:${t.primary};font-weight:600">renovar desde tu panel</a> cuando quieras.</p>`,
+    }),
+  };
+}
+
+/** Al dueño: un cliente que no renovó respondió la encuesta de salida (o agregó un comentario). */
+export function exitSurveyAnswerEmail({ user, plans, reason, comment }: {
+  user: { email: string; name: string | null };
+  plans: string;
+  reason: string;
+  comment: string | null;
+}): EmailContent {
+  const who = user.name ? `${user.name} (${user.email})` : user.email;
+  const label = exitReasonLabel(reason);
+  const row = (k: string, value: string) =>
+    `<tr><td style="padding:4px 16px 4px 0;color:#475569;vertical-align:top">${k}</td><td style="padding:4px 0"><b>${value}</b></td></tr>`;
+  const body = `
+    <p style="margin:0 0 16px">${escapeHtml(who)} respondió por qué no renovó.</p>
+    <table style="border-collapse:collapse;margin:0 0 8px">
+      ${row('Planes', escapeHtml(plans))}
+      ${row('Motivo', escapeHtml(label))}
+      ${comment ? row('Comentario', escapeHtml(comment).replace(/\n/g, '<br>')) : ''}
+    </table>`;
+  return {
+    subject: `Encuesta de salida: ${user.email} — ${label}`,
+    html: emailLayout({ title: comment ? 'Nuevo comentario en la encuesta de salida' : 'Nueva respuesta a la encuesta de salida', body, action: { label: 'Ver en el admin', href: panelUrl('/admin/encuestas') }, support: false }),
   };
 }
 
