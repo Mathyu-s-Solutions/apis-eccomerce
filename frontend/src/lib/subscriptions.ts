@@ -22,6 +22,8 @@ export interface AccountPlan {
   /** Cuota del plan (puede venir de un plan asignado a mano, distinto del catálogo). */
   monthlyLimit: number | null;
   expiresAt: Date | null;
+  /** Su plan vigente es anual (renueva una vez al año). */
+  annual: boolean;
   /** Tenía un plan pagado que ya venció (rige el gratis). */
   lapsed: boolean;
   used: number;
@@ -48,6 +50,7 @@ export async function getAccountPlans(userId: string, now = new Date()): Promise
       plan,
       monthlyLimit: active ? sub.monthlyLimit : plan.monthlyLimit,
       expiresAt: active ? sub.expiresAt : null,
+      annual: active ? sub.annual : false,
       lapsed: !!sub && !active && sub.plan !== 'free',
       used: usage.find((u) => u.product === product)?.used ?? 0,
       keys: keys.filter((k) => k.product === product || k.product === 'all').length,
@@ -68,24 +71,34 @@ export function paymentItems(payment: { product: string; plan: string; monthlyLi
   return isProduct(payment.product) ? [{ product: payment.product, plan: payment.plan, monthlyLimit: payment.monthlyLimit }] : [];
 }
 
+/** Pagó el plan anual (12 meses a precio anual). */
+export function isAnnual(payment: { items?: Prisma.JsonValue }): boolean {
+  return Array.isArray(payment.items) && payment.items.some((i) => (i as { annual?: unknown } | null)?.annual === true);
+}
+
 /** Es un cambio de plan a mitad del periodo (paga la diferencia y mantiene su vencimiento). */
 export function isUpgrade(payment: { items?: Prisma.JsonValue }): boolean {
   return Array.isArray(payment.items) && payment.items.some((i) => !!(i as { expiresAt?: unknown } | null)?.expiresAt);
 }
 
-/** Texto de lo que compra un pago: "Pack Couriers", "Shalom · Básico" o "Cambio a Pack Plataforma". */
+/**
+ * Texto de lo que compra un pago: "Pack Couriers", "Shalom · Básico", "Shalom · Básico (anual)"
+ * o "Cambio a Pack Plataforma".
+ */
 export function paymentLabel(payment: { product: string; plan: string; items?: Prisma.JsonValue }): string {
   const plan = getPlan(payment.product, payment.plan);
   const product = isProduct(payment.product) ? PRODUCT_NAME[payment.product] : payment.product;
-  const label = payment.product === 'bundle' ? (getBundle(payment.plan)?.name ?? payment.plan) : `${product} · ${plan?.name ?? payment.plan}`;
+  const base = payment.product === 'bundle' ? (getBundle(payment.plan)?.name ?? payment.plan) : `${product} · ${plan?.name ?? payment.plan}`;
+  const label = isAnnual(payment) ? `${base} (anual)` : base;
   return isUpgrade(payment) ? `Cambio a ${label}` : label;
 }
 
 /**
  * Activa los planes de un pago aprobado. Cada uno vale un mes (o los `months` que
- * pagó) y se renueva el mismo día del mes: si es el mismo plan, el vencimiento se
- * corre esos meses (aunque haya vencido); si es otro, empieza hoy. Ver renewal.ts.
- * Un cambio de plan a mitad del periodo trae su vencimiento (`expiresAt`, lib/upgrade.ts).
+ * pagó: 12 en el plan anual) y se renueva el mismo día del mes: si es el mismo plan,
+ * el vencimiento se corre esos meses (aunque haya vencido); si es otro, empieza hoy.
+ * Ver renewal.ts. Un cambio de plan a mitad del periodo trae su vencimiento
+ * (`expiresAt`, lib/upgrade.ts). El plan queda anual o mensual según el pago (`annual`).
  */
 export async function grantPlans(
   tx: Prisma.TransactionClient,
@@ -99,10 +112,11 @@ export async function grantPlans(
     const expiresAt = item.expiresAt ? new Date(item.expiresAt) : renewedExpiry(current, item.plan, now, item.months ?? 1);
     // Mismo plan: conserva su cuota (el admin pudo ajustarla); otro plan, la del pago (catálogo).
     const monthlyLimit = current?.plan === item.plan ? current.monthlyLimit : item.monthlyLimit;
+    const annual = item.annual === true;
     await tx.subscription.upsert({
       where,
-      create: { userId, product: item.product, plan: item.plan, monthlyLimit, expiresAt },
-      update: { plan: item.plan, monthlyLimit, expiresAt },
+      create: { userId, product: item.product, plan: item.plan, monthlyLimit, expiresAt, annual },
+      update: { plan: item.plan, monthlyLimit, expiresAt, annual },
     });
   }
 }

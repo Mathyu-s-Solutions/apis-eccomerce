@@ -18,12 +18,17 @@ const STATUS: Record<string, { label: string; tone: 'warning' | 'success' | 'dan
   rejected: { label: 'Rechazado', tone: 'danger' },
 };
 
-/** "Shalom Básico + Olva Básico · 3 meses", o "… · cambio de plan hasta el 20 dic. 2026". */
+/**
+ * "Shalom Básico + Olva Básico · 3 meses", "… · plan anual (12 meses)" o
+ * "… · cambio de plan hasta el 20 dic. 2026".
+ */
 function itemsText(p: PaymentView): string {
   const months = p.items[0]?.months ?? 1;
+  const annual = p.items.some((i) => i.annual);
   const plans = p.items.map((i) => `${PRODUCT_NAME[i.product]} ${getPlan(i.product, i.plan)?.name ?? i.plan}`).join(' + ');
   const until = p.items.find((i) => i.expiresAt)?.expiresAt;
-  if (until) return `${plans} · cambio de plan hasta el ${formatDate(until)}`;
+  if (until) return `${plans} · cambio de plan${annual ? ' (anual)' : ''} hasta el ${formatDate(until)}`;
+  if (annual) return `${plans} · plan anual (${months} meses)`;
   return `${plans} · ${months} ${months === 1 ? 'mes' : 'meses'}`;
 }
 

@@ -62,8 +62,10 @@ export default async function AdminClientPage({
     .sort((a, b) => a.at.localeCompare(b.at))[0];
   const duePurchase = due && purchaseOf(renewalPurchase(due.g.subs) ?? '');
   const reminderAt = duePurchase ? due.at : undefined;
+  // Un plan anual se renueva por un año, a precio anual.
+  const dueAnnual = !!due && due.g.subs.every((s) => s.annual);
   const message = reminderAt && duePurchase
-    ? renewalMessage(client.name, duePurchase.name, reminderAt, duePurchase.pricedPen)
+    ? renewalMessage(client.name, dueAnnual ? `${duePurchase.name} anual` : duePurchase.name, reminderAt, dueAnnual ? duePurchase.annualPen : duePurchase.pricedPen)
     : `Hola${client.name ? ` ${client.name.split(' ')[0]}` : ''}, te escribo de ${HUB.name}.`;
   const keysFor = (p: string) => client.keys.filter((k) => k.enabled && (k.product === p || k.product === 'all')).length;
   const status = STATUS[client.status];

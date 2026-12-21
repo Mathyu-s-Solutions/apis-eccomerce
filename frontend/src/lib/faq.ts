@@ -1,5 +1,5 @@
 import type { Brand, BrandId } from './brands';
-import { PLANS, shownPlans } from './plans';
+import { annualOfferLabel, PLANS, shownPlans } from './plans';
 
 export interface FaqItem {
   q: string;
@@ -67,7 +67,7 @@ function pricingAnswer(id: 'shalom' | 'olva'): FaqItem {
   const plans = list.length > 1 ? `${list.slice(0, -1).join(', ')} y ${list.at(-1)}` : list[0];
   return {
     q: `¿Cuánto cuesta la API de ${id === 'shalom' ? 'Shalom' : 'Olva'}?`,
-    a: `${free?.monthlyLimit ? `Puedes probarla gratis, con ${free.monthlyLimit} consultas al mes y sin tarjeta. ` : ''}Los planes son ${plans} al mes, con consultas ilimitadas (uso razonable) desde el Básico. Pagas con Yape o Plin y creas tu API key al registrarte.`,
+    a: `${free?.monthlyLimit ? `Puedes probarla gratis, con ${free.monthlyLimit} consultas al mes y sin tarjeta. ` : ''}Los planes son ${plans} al mes, con consultas ilimitadas (uso razonable) desde el Básico. Pagas con Yape o Plin, por mes o una vez al año con ${annualOfferLabel()}, y creas tu API key al registrarte.`,
   };
 }
 
@@ -93,7 +93,7 @@ export function hubFaq(): FaqItem[] {
     },
     {
       q: '¿Cuánto cuestan las APIs?',
-      a: `Cada API tiene un plan de prueba gratis, sin tarjeta. Los planes de pago van desde S/ ${fromPrice('shalom')} al mes en Shalom, S/ ${fromPrice('olva')} en Olva y S/ ${fromPrice('sunat')} en SUNAT, y pagas solo por las que usas, con Yape o Plin.`,
+      a: `Cada API tiene un plan de prueba gratis, sin tarjeta. Los planes de pago van desde S/ ${fromPrice('shalom')} al mes en Shalom, S/ ${fromPrice('olva')} en Olva y S/ ${fromPrice('sunat')} en SUNAT, y pagas solo por las que usas, con Yape o Plin. Con el plan anual pagas una sola vez por 12 meses, con ${annualOfferLabel()}.`,
     },
     {
       q: '¿Puedo usarlas desde ChatGPT, Claude o Codex?',

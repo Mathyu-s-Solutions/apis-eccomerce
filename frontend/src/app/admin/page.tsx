@@ -82,20 +82,21 @@ export default async function AdminHome() {
               <Empty>Nadie vence en los próximos 7 días.</Empty>
             ) : (
               o.expiring.map((e) => {
-                const price = e.purchase ? purchaseOf(e.purchase)?.pricedPen ?? null : null;
+                const p = e.purchase ? purchaseOf(e.purchase) : undefined;
+                const price = p ? (e.annual ? p.annualPen : p.pricedPen) : null;
                 return (
                   <div key={`${e.client.id}:${e.name}`} className="flex flex-wrap items-center gap-3 px-4 py-3 sm:px-5">
                     <Avatar name={e.client.name} email={e.client.email} />
                     <div className="min-w-0 flex-1 text-sm">
                       <Link href={`/admin/clients/${e.client.id}`} className="block truncate font-medium hover:underline">{e.client.name ?? e.client.email}</Link>
                       <p className="text-xs text-[var(--muted)]">
-                        {e.name} · {e.overdue ? 'venció' : 'vence'} el {formatDate(e.expiresAt)}{' '}
+                        {e.name}{e.annual ? ' (anual)' : ''} · {e.overdue ? 'venció' : 'vence'} el {formatDate(e.expiresAt)}{' '}
                         <span className={e.overdue ? 'font-medium text-red-700' : 'font-medium text-amber-700'}>({relativeExpiry(new Date(e.expiresAt), now)})</span>
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
-                      {e.client.phone && <WhatsAppLink phone={e.client.phone} text={renewalMessage(e.client.name, e.name, e.expiresAt, price)} label="Recordar" />}
-                      <RegisterPaymentButton client={clientOption(e.client)} purchase={e.purchase} size="sm" variant="outline" className="h-8 px-2.5 text-xs">
+                      {e.client.phone && <WhatsAppLink phone={e.client.phone} text={renewalMessage(e.client.name, e.annual ? `${e.name} anual` : e.name, e.expiresAt, price)} label="Recordar" />}
+                      <RegisterPaymentButton client={clientOption(e.client)} purchase={e.purchase} annual={e.annual} size="sm" variant="outline" className="h-8 px-2.5 text-xs">
                         Renovar
                       </RegisterPaymentButton>
                     </div>

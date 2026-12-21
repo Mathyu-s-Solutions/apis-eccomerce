@@ -43,7 +43,7 @@ export async function notifyPlanExpiry(now = new Date()): Promise<Record<Notice,
 async function notify(notice: Notice, now: Date): Promise<NoticeResult> {
   const rows = await prisma.subscription.findMany({
     where: { plan: { not: 'free' }, expiresAt: dueWindow(notice, now) },
-    select: { id: true, userId: true, product: true, plan: true, expiresAt: true, user: { select: { email: true, name: true } } },
+    select: { id: true, userId: true, product: true, plan: true, expiresAt: true, annual: true, user: { select: { email: true, name: true } } },
   });
   const subs = rows.flatMap((s) => (s.expiresAt ? [{ ...s, expiresAt: s.expiresAt }] : []));
   const notified = await prisma.sentEmail.findMany({ where: { key: { in: subs.map((s) => noticeKey(notice, s)) } } });

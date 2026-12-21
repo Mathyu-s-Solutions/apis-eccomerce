@@ -67,7 +67,8 @@ try {
     const row = await prisma.subscription.upsert({
       where: { userId_product: { userId: user.id, product } },
       create: { userId: user.id, product, plan, monthlyLimit, expiresAt },
-      update: { plan, monthlyLimit, expiresAt },
+      // Un plan asignado a mano no es anual (subscriptions.annual): si renueva, se le ofrece por mes.
+      update: { plan, monthlyLimit, expiresAt, annual: false },
     });
     console.log(
       `\n${email} · ${product}: plan ${row.plan}, ${row.monthlyLimit ?? 'ilimitadas'} consultas/mes, ` +

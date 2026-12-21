@@ -33,7 +33,7 @@ export function PlanBadges({ subs, now }: { subs: SubView[]; now: number }) {
         const soon = active && expiry && new Date(expiry).getTime() - now < 7 * DAY_MS;
         return (
           <span key={g.bundle?.id ?? first.product} className="inline-flex flex-wrap items-center gap-1.5">
-            <Badge tone={active ? 'accent' : 'danger'}>{g.bundle ? g.bundle.name : `${PRODUCT_NAME[first.product]} ${first.planName}`}</Badge>
+            <Badge tone={active ? 'accent' : 'danger'}>{g.bundle ? g.bundle.name : `${PRODUCT_NAME[first.product]} ${first.planName}`}{g.subs.every((s) => s.annual) ? ' · anual' : ''}</Badge>
             <span className={cn('text-xs', !active ? 'text-red-700' : soon ? 'font-medium text-amber-700' : 'text-[var(--muted)]')}>
               {expiry ? `${active ? 'vence' : 'venció'} ${formatDate(expiry)}` : 'sin vencimiento'}
             </span>

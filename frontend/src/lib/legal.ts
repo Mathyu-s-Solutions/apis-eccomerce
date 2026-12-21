@@ -9,7 +9,7 @@ export const LEGAL = {
   ruc: null as string | null,
   address: null as string | null,
   /** Fecha de la versión vigente de los textos (cámbiala cuando los edites). */
-  updatedAt: '13 de octubre de 2026',
+  updatedAt: '21 de diciembre de 2026',
 };
 
 /** Correo de contacto público (términos, privacidad, footer). CONTACT_EMAIL lo cambia sin tocar el código. */

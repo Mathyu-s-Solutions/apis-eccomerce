@@ -45,7 +45,7 @@ export async function notifyExitSurvey(now = new Date()): Promise<ExitSurveyResu
         payments: { some: { status: 'approved', amountPen: { gt: 0 } }, none: { status: 'pending' } },
       },
     },
-    select: { id: true, userId: true, product: true, plan: true, expiresAt: true, user: { select: { email: true, name: true } } },
+    select: { id: true, userId: true, product: true, plan: true, expiresAt: true, annual: true, user: { select: { email: true, name: true } } },
   });
   const subs = rows.flatMap((s) => (s.expiresAt && !isAdminEmail(s.user.email) ? [{ ...s, expiresAt: s.expiresAt }] : []));
   if (subs.length === 0) return { due: 0, sent: 0, failed: 0 };

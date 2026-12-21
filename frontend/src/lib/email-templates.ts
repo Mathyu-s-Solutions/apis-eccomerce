@@ -1,7 +1,7 @@
 import 'server-only';
 import type { Prisma } from '@prisma/client';
 import { emailLayout, escapeHtml, limaDate, panelUrl } from './email';
-import { BUNDLES, freePlan, getPlan, groupByBundle, paymentMethodLabel, PLANS, PRODUCT_NAME, PRODUCTS, type Product } from './plans';
+import { annualOfferLabel, BUNDLES, freePlan, getPlan, groupByBundle, paymentMethodLabel, PLANS, PRODUCT_NAME, PRODUCTS, type Product } from './plans';
 import { EXIT_REASONS, exitReasonLabel, type ExitReason } from './exit-reasons';
 import { paymentLabel } from './subscriptions';
 import { billingPath } from './urls';
@@ -79,26 +79,42 @@ export function paymentReviewedEmail({ name, payment, plans }: {
   };
 }
 
-/** Planes de un aviso, como los compra: un pack completo va junto ("Pack Couriers"). */
-function planGroups(subs: { product: string; plan: string; expiresAt: Date }[]) {
-  return groupByBundle(subs).map(({ bundle, subs: [first, ...rest] }) => ({
-    label: bundle ? `${bundle.name} (${bundle.description})` : paymentLabel(first),
-    expiresAt: rest.reduce((max, s) => (s.expiresAt > max ? s.expiresAt : max), first.expiresAt),
-    renew: bundle
-      ? billingPath({ bundle: bundle.id })
-      : (getPlan(first.product, first.plan)?.pricedPen ?? 0) > 0
-        ? billingPath({ product: first.product, plan: first.plan })
-        : '/dashboard/billing',
-  }));
+type NoticeSub = { product: string; plan: string; expiresAt: Date; annual?: boolean };
+
+/**
+ * Planes de un aviso, como los compra: un pack completo va junto ("Pack Couriers").
+ * Un plan anual se renueva por otro año: el botón abre Pagos con el plan anual elegido.
+ */
+function planGroups(subs: NoticeSub[]) {
+  return groupByBundle(subs).map(({ bundle, subs: group }) => {
+    const [first, ...rest] = group;
+    const annual = group.every((s) => s.annual === true);
+    return {
+      label: bundle ? `${bundle.name} (${bundle.description})` : paymentLabel(first),
+      expiresAt: rest.reduce((max, s) => (s.expiresAt > max ? s.expiresAt : max), first.expiresAt),
+      annual,
+      renew: bundle
+        ? billingPath({ bundle: bundle.id }, annual)
+        : (getPlan(first.product, first.plan)?.pricedPen ?? 0) > 0
+          ? billingPath({ product: first.product, plan: first.plan }, annual)
+          : '/dashboard/billing',
+    };
+  });
 }
 
 /** Al cliente: sus planes vencen en unos días (no tiene un pago por validar). */
 export function planExpiringEmail({ name, subs }: {
   name: string | null;
-  subs: { product: string; plan: string; expiresAt: Date }[];
+  subs: NoticeSub[];
 }): EmailContent {
   const groups = planGroups(subs);
   const single = groups.length === 1 ? groups[0] : null;
+  const allAnnual = groups.every((g) => g.annual);
+  // Renovar el mismo plan antes de que venza suma el periodo nuevo al final del actual (renewal.ts).
+  const keep = allAnnual
+    ? `<p style="margin:0">Si renuevas el mismo plan anual antes de que venza, el año nuevo se suma al final del actual: no pierdes días.</p>`
+    : `<p style="margin:0 0 12px">Si renuevas el mismo plan antes de que venza, el mes nuevo se suma al final del actual: no pierdes días.</p>
+       <p style="margin:0">¿Prefieres no yapear cada mes? Con el plan anual pagas una sola vez por 12 meses, con ${annualOfferLabel()}. Lo eliges en tu panel al renovar.</p>`;
   const what = single
     ? `<p style="margin:0 0 12px">Tu plan <b>${escapeHtml(single.label)}</b> vence el <b>${limaDate(single.expiresAt)}</b>.</p>`
     : `<p style="margin:0 0 8px">Estos planes vencen pronto:</p>
@@ -110,7 +126,7 @@ export function planExpiringEmail({ name, subs }: {
       title: single ? 'Tu plan vence pronto' : 'Tus planes vencen pronto',
       body: `<p style="margin:0 0 12px">Hola${name ? ` ${escapeHtml(name)}` : ''},</p>${what}
         <p style="margin:0 0 12px">Renuévalo con Yape o Plin antes de esa fecha para que tu integración no pase al plan gratis. Validamos cada pago a mano, así que mejor no dejarlo para el último día.</p>
-        <p style="margin:0">Si renuevas el mismo plan antes de que venza, el mes nuevo se suma al final del actual: no pierdes días.</p>`,
+        ${keep}`,
       action: { label: single ? 'Renovar mi plan' : 'Renovar mis planes', href: panelUrl(single?.renew ?? '/dashboard/billing') },
     }),
   };
@@ -122,7 +138,7 @@ export function planExpiringEmail({ name, subs }: {
  */
 export function planExpiredEmail({ name, subs, pendingPayment }: {
   name: string | null;
-  subs: { product: string; plan: string; expiresAt: Date }[];
+  subs: NoticeSub[];
   pendingPayment?: { product: string; plan: string; createdAt: Date };
 }): EmailContent {
   const groups = planGroups(subs);
@@ -223,14 +239,14 @@ export function trialFeedbackEmail({ name, keys, usage }: {
         <p style="margin:0 0 20px">Basta con responder este correo. Y si quieres, escríbenos por WhatsApp al <b>${formatPhone(SUPPORT_WHATSAPP)}</b> y te ayudamos ${used > 0 ? 'con tu integración' : 'a hacer tu primera consulta'}.</p>
         <p style="margin:0 0 8px"><b>Cuando quieras pasar a producción</b>, estos son los planes más usados:</p>
         <ul style="margin:0 0 12px;padding-left:20px">${plans.join('')}${packs.join('')}</ul>
-        <p style="margin:0">Son mensuales y se pagan con Yape o Plin desde tu panel, sin tarjeta.</p>`,
+        <p style="margin:0">Son mensuales (o anuales, con ${annualOfferLabel()}) y se pagan con Yape o Plin desde tu panel, sin tarjeta.</p>`,
       action: { label: 'Ver planes', href: panelUrl('/dashboard/billing') },
     }),
   };
 }
 
 /** Los planes de un correo en una línea ("Shalom Plataforma y Olva Básico") y el último vencimiento. */
-export function expiredPlans(subs: { product: string; plan: string; expiresAt: Date }[]): { label: string; expiredAt: Date } {
+export function expiredPlans(subs: NoticeSub[]): { label: string; expiredAt: Date } {
   const groups = planGroups(subs);
   return {
     label: joinEs(groups.map((g) => g.label)),
@@ -245,7 +261,7 @@ export function expiredPlans(subs: { product: string; plan: string; expiresAt: D
  */
 export function exitSurveyEmail({ name, subs, reasonUrl }: {
   name: string | null;
-  subs: { product: string; plan: string; expiresAt: Date }[];
+  subs: NoticeSub[];
   reasonUrl: (reason: ExitReason) => string;
 }): EmailContent {
   const groups = planGroups(subs);

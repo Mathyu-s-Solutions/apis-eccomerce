@@ -14,7 +14,7 @@ export async function GET() {
     select: {
       id: true, email: true, name: true,
       profile: { select: { phone: true } },
-      subscriptions: { select: { product: true, plan: true, monthlyLimit: true, expiresAt: true } },
+      subscriptions: { select: { product: true, plan: true, monthlyLimit: true, expiresAt: true, annual: true } },
     },
   });
   return NextResponse.json({

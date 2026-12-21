@@ -113,6 +113,37 @@ export function proAccountsOfPlan(plan: string | undefined): number {
   return blocks ? Math.max(PRO_ACCOUNTS_BLOCK.base, Number(blocks[1])) : 1;
 }
 
+/**
+ * Plan anual: el cliente paga 12 meses de una vez (un solo Yape) con meses gratis, y
+ * renueva una vez al año. La cuota sigue siendo mensual: se reinicia cada mes como
+ * en el plan mensual. Cualquier plan o pack de pago tiene su versión anual.
+ */
+export const ANNUAL_MONTHS = 12;
+/** Meses de regalo del plan anual: paga 12 − esto. */
+export const ANNUAL_FREE_MONTHS: number = 2;
+
+/** Precio del año de un plan o pack que cuesta `monthlyPen` al mes. */
+export function annualPrice(monthlyPen: number): number {
+  return monthlyPen * (ANNUAL_MONTHS - ANNUAL_FREE_MONTHS);
+}
+
+/** Lo que paga al mes con el plan anual (para el ingreso mensual y los cambios de plan). */
+export function annualMonthlyPen(monthlyPen: number): number {
+  return annualPrice(monthlyPen) / ANNUAL_MONTHS;
+}
+
+/** "2 meses gratis". */
+export function annualOfferLabel(): string {
+  return ANNUAL_FREE_MONTHS === 1 ? '1 mes gratis' : `${ANNUAL_FREE_MONTHS} meses gratis`;
+}
+
+/** Cómo paga un plan: cada mes o una vez al año. En la URL, `?ciclo=anual`. */
+export type Cycle = 'mensual' | 'anual';
+
+export function isAnnualCycle(value: unknown): boolean {
+  return value === 'anual';
+}
+
 export function freePlan(product: Product): Plan {
   return PLANS[product].find((p) => p.id === 'free')!;
 }
@@ -204,6 +235,11 @@ export interface PaymentItem {
   /** Meses que paga (los que registra el admin pueden ser varios); sin el campo, uno. */
   months?: number;
   /**
+   * Plan anual: pagó el año a precio anual (`months` = 12). Queda marcado en su plan
+   * (subscriptions.annual), así los avisos y el panel le ofrecen renovar por un año.
+   */
+  annual?: boolean;
+  /**
    * Cambio a un plan mayor a mitad del periodo (lib/upgrade.ts): vence en esta fecha
    * (ISO), la de sus planes actuales (más los meses extra), en vez de renovarse.
    */
@@ -220,6 +256,8 @@ export interface Purchase {
   name: string;
   /** Precio de un mes en soles. */
   pricedPen: number;
+  /** Precio del año (plan anual) en soles. */
+  annualPen: number;
   bundle?: Bundle;
   items: { product: Product; plan: string }[];
 }
@@ -228,11 +266,13 @@ export function purchaseOf(value: string): Purchase | undefined {
   const [kind, a, b] = value.split(':');
   if (kind === 'bundle') {
     const bundle = getBundle(a);
-    return bundle && { value, name: bundle.name, pricedPen: bundle.pricedPen, bundle, items: bundle.items };
+    return bundle && { value, name: bundle.name, pricedPen: bundle.pricedPen, annualPen: annualPrice(bundle.pricedPen), bundle, items: bundle.items };
   }
   if (kind === 'plan' && isProduct(a)) {
     const plan = getPlan(a, b);
-    return plan && plan.id !== 'free' ? { value, name: `${PRODUCT_NAME[a]} ${plan.name}`, pricedPen: plan.pricedPen, items: [{ product: a, plan: plan.id }] } : undefined;
+    return plan && plan.id !== 'free'
+      ? { value, name: `${PRODUCT_NAME[a]} ${plan.name}`, pricedPen: plan.pricedPen, annualPen: annualPrice(plan.pricedPen), items: [{ product: a, plan: plan.id }] }
+      : undefined;
   }
   return undefined;
 }

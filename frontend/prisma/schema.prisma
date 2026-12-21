@@ -94,6 +94,7 @@ model Subscription {
   plan         String
   monthlyLimit Int?      @map("monthly_limit")
   expiresAt    DateTime? @map("expires_at")
+  annual       Boolean   @default(false)
   createdAt    DateTime  @default(now()) @map("created_at")
   updatedAt    DateTime  @updatedAt @map("updated_at")
   user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)

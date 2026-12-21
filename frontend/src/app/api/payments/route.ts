@@ -2,9 +2,9 @@ import { after, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/current-user';
 import { r2Configured, uploadProof } from '@/lib/r2';
-import { getBundle, getPlan, PRODUCT_NAME, purchaseOf, type PaymentItem } from '@/lib/plans';
+import { ANNUAL_MONTHS, annualPrice, getBundle, getPlan, isAnnualCycle, PRODUCT_NAME, purchaseOf, type PaymentItem } from '@/lib/plans';
 import { paymentLabel } from '@/lib/subscriptions';
-import { upgradeQuote } from '@/lib/upgrade';
+import { upgradeQuote, upgradeTotal } from '@/lib/upgrade';
 import { formatDate } from '@/lib/utils';
 import { notifyOwner } from '@/lib/email';
 import { paymentReceivedEmail } from '@/lib/email-templates';
@@ -28,7 +28,8 @@ export async function GET() {
 }
 
 // Registro de un pago (Yape/Plin) con su comprobante: el plan de una API
-// (product + plan) o un pack (bundle). Queda pendiente de validar.
+// (product + plan) o un pack (bundle), por un mes o por un año (cycle = "anual").
+// Queda pendiente de validar.
 export async function POST(request: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ message: 'No autenticado' }, { status: 401 });
@@ -39,6 +40,8 @@ export async function POST(request: Request) {
   const bundleId = String(form.get('bundle') ?? '');
   const product = String(form.get('product') ?? '');
   const planId = String(form.get('plan') ?? '');
+  // Plan anual: paga 12 meses de una vez a precio anual (lib/plans.ts).
+  const annual = isAnnualCycle(form.get('cycle'));
   // Yape y Plin pagan al mismo número (y al mismo QR): un solo método.
   const method = 'yape_plin';
   const operationCode = String(form.get('operationCode') ?? '').trim() || null;
@@ -59,18 +62,31 @@ export async function POST(request: Request) {
     const items: PaymentItem[] = [{ product: product as PaymentItem['product'], plan: plan.id, monthlyLimit: plan.monthlyLimit }];
     purchase = { product, plan: plan.id, name: `${PRODUCT_NAME[items[0].product]} ${plan.name}`, amountPen: plan.pricedPen, monthlyLimit: plan.monthlyLimit, items };
   }
-  // Si ya tiene un plan y pasa a uno mayor, paga la diferencia por los días que le
-  // quedan y mantiene su vencimiento (lib/upgrade.ts). El monto lo pone el servidor.
+  // Si ya tiene un plan y pasa a uno mayor, paga la diferencia por el tiempo que le
+  // queda y mantiene su vencimiento (lib/upgrade.ts); con el plan anual, suma además
+  // un año desde ese vencimiento. El monto lo pone el servidor.
   const chosen = purchaseOf(bundleId ? `bundle:${bundleId}` : `plan:${product}:${planId}`);
-  const subs = await prisma.subscription.findMany({ where: { userId: user.id }, select: { product: true, plan: true, expiresAt: true } });
+  const subs = await prisma.subscription.findMany({ where: { userId: user.id }, select: { product: true, plan: true, expiresAt: true, annual: true } });
   const quote = chosen ? upgradeQuote(subs, chosen) : null;
-  if (quote) {
-    const expiresAt = quote.expiresAt.toISOString();
+  if (quote && chosen) {
+    const total = upgradeTotal(quote, chosen, 1, annual);
+    const expiresAt = total.expiresAt.toISOString();
+    const diff = `diferencia por ${quote.days} ${quote.days === 1 ? 'día' : 'días'}`;
     purchase = {
       ...purchase,
-      name: `Cambio a ${purchase.name}: diferencia por ${quote.days} ${quote.days === 1 ? 'día' : 'días'}, vence el ${formatDate(quote.expiresAt)}`,
-      amountPen: quote.amountPen,
-      items: purchase.items.map((i) => ({ ...i, expiresAt })),
+      name: annual
+        ? `Cambio a ${purchase.name}: ${diff} y plan anual, vence el ${formatDate(total.expiresAt)}`
+        : `Cambio a ${purchase.name}: ${diff}, vence el ${formatDate(total.expiresAt)}`,
+      amountPen: total.amountPen,
+      // Sigue anual si sus planes lo eran (o si paga el año ahora).
+      items: purchase.items.map((i) => ({ ...i, expiresAt, ...(annual || quote.annual ? { annual: true } : {}) })),
+    };
+  } else if (annual) {
+    purchase = {
+      ...purchase,
+      name: `${purchase.name}, plan anual (${ANNUAL_MONTHS} meses)`,
+      amountPen: annualPrice(purchase.amountPen),
+      items: purchase.items.map((i) => ({ ...i, months: ANNUAL_MONTHS, annual: true })),
     };
   }
 

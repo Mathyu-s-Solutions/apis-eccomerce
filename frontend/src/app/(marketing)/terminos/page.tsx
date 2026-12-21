@@ -80,8 +80,9 @@ const SECTIONS: LegalSection[] = [
           servicio para los demás clientes.
         </li>
         <li>
-          Pagas con Yape o Plin y subes la foto del comprobante. Activamos el plan cuando validamos el pago. El plan dura hasta el
-          mismo día del mes siguiente y <strong>no se renueva solo</strong>: para seguir, vuelves a pagar. Si vence, pasas al plan de prueba.
+          Pagas con Yape o Plin y subes la foto del comprobante. Activamos el plan cuando validamos el pago. El plan mensual dura hasta el
+          mismo día del mes siguiente, y el anual (un solo pago por 12 meses, a precio anual) hasta el mismo día del año siguiente; la
+          cuota se sigue contando por mes. Ninguno <strong>se renueva solo</strong>: para seguir, vuelves a pagar. Si vence, pasas al plan de prueba.
         </li>
         <li>
           Los precios están en soles y son los que publica la página de precios al momento de pagar. Si cambian, el cambio rige

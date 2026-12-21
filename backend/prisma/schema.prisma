@@ -111,6 +111,7 @@ model Subscription {
   plan         String // id del plan (frontend/src/lib/plans.ts)
   monthlyLimit Int?      @map("monthly_limit") // null = ilimitado
   expiresAt    DateTime? @map("expires_at") // null = no vence
+  annual       Boolean   @default(false) // su último pago fue el plan anual: renueva por un año
   createdAt    DateTime  @default(now()) @map("created_at")
   updatedAt    DateTime  @updatedAt @map("updated_at")
   user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)

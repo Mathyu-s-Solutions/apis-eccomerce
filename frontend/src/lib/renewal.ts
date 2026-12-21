@@ -51,6 +51,23 @@ export function renewedExpiry(
 }
 
 /**
+ * Meses que le quedan a un plan hasta `expiresAt`, con fracción: los meses enteros
+ * (contados hacia atrás desde el vencimiento, en su mismo día) y la parte del mes en
+ * curso que falta. Un plan mensual a mitad de mes: 0,5; un anual recién pagado: 12.
+ */
+export function monthsUntil(expiresAt: Date, now = new Date()): number {
+  if (expiresAt <= now) return 0;
+  for (let k = 1; k < 1200; k++) {
+    const start = addMonthsKeepingDay(expiresAt, -k);
+    if (start <= now) {
+      const end = addMonthsKeepingDay(expiresAt, -(k - 1));
+      return k - 1 + (end.getTime() - now.getTime()) / (end.getTime() - start.getTime());
+    }
+  }
+  return 1200;
+}
+
+/**
  * Suma días a un vencimiento (una cortesía): desde el vencimiento si sigue vigente,
  * o desde el final de hoy si ya venció. Siempre vence al final de un día de Lima.
  */
