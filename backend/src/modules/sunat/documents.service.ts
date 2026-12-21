@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma, type SunatCompany, type SunatDocument } from '../../../generated/prisma';
+import { noteDbWorkDue } from '../../prisma/deferred-writes';
 import { PrismaService } from '../../prisma/prisma.service';
 import { type Sender, CompaniesService } from './companies.service';
 import { DOCUMENT_CODES, DOCUMENT_NAMES } from './core/catalogs';
@@ -55,7 +56,10 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function nextCheck(attempts: number): Date | null {
   const minutes = RETRY_MINUTES[attempts];
-  return minutes ? new Date(Date.now() + minutes * 60_000) : null;
+  const at = minutes ? new Date(Date.now() + minutes * 60_000) : null;
+  // El turno de la :30 no usa la base salvo que algo venza: así sabe de este reintento.
+  noteDbWorkDue(at);
+  return at;
 }
 
 /** Comprobantes (emitidos con la API) que anula un resumen o una baja. */

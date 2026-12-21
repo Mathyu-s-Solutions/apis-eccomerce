@@ -33,6 +33,11 @@ export class TtlCache<T> {
     return hit && hit.expires > Date.now() ? hit.value : undefined;
   }
 
+  /** El valor guardado aunque haya vencido (`undefined` si nunca se cargó o se borró). */
+  stale(key: string): T | undefined {
+    return this.entries.get(key)?.value;
+  }
+
   set(key: string, value: T): void {
     this.entries.set(key, { value, expires: Date.now() + this.ttlMs });
   }

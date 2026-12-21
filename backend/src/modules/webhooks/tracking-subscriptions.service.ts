@@ -198,15 +198,16 @@ export class TrackingSubscriptionsService {
 
   /**
    * Revisa las guías que tocan (reservadas con SKIP LOCKED) y encola un aviso
-   * por cada cambio. Lo llama el worker.
+   * por cada cambio. Lo llama el worker. Con `dueBy` revisa también las que vencen hasta
+   * esa hora (el tick de la :00 adelanta las que tocarían a la :30, que no usa la base).
    */
-  async pollDue(limit = 100, concurrency = 5, now = new Date()): Promise<{ checked: number; changed: number; errors: number }> {
+  async pollDue(limit = 100, concurrency = 5, now = new Date(), dueBy = now): Promise<{ checked: number; changed: number; errors: number }> {
     // Las fechas las escribe la app: se comparan con su reloj, no con el de Postgres.
     const due = await this.prisma.$queryRaw<Array<{ id: string }>>`
       UPDATE "tracking_subscriptions" SET "next_check_at" = ${new Date(now.getTime() + 10 * 60_000)}
        WHERE "id" IN (
          SELECT "id" FROM "tracking_subscriptions"
-          WHERE "active" AND "next_check_at" <= ${now}
+          WHERE "active" AND "next_check_at" <= ${dueBy}
           ORDER BY "next_check_at" LIMIT ${limit}
           FOR UPDATE SKIP LOCKED)
       RETURNING "id"`;
