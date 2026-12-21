@@ -781,8 +781,11 @@ describe('rastreo con la cuenta de Shalom Pro que creó la guía', () => {
       // 40 min después (la lista venció a los 30) y fuera de la ventana del tick: no lee la base.
       vi.setSystemTime(new Date('2026-12-21T02:50:00Z'));
       expect(await pro.service.trackOwn('user-1', { orderNumber: '87654321' })).toMatchObject({ kind: 'found' });
-      // En la ventana del tick (a la :00) la base está despierta: se relee.
-      vi.setSystemTime(new Date('2026-12-21T03:01:00Z'));
+      // En punto el tick todavía rastrea sin la base: tampoco la lee.
+      vi.setSystemTime(new Date('2026-12-21T03:00:30Z'));
+      expect(await pro.service.trackOwn('user-1', { orderNumber: '87654321' })).toMatchObject({ kind: 'found' });
+      // En la ventana del tick (de la :02 a la :07) la base está despierta: se relee.
+      vi.setSystemTime(new Date('2026-12-21T03:03:00Z'));
       expect(await pro.service.trackOwn('user-1', { orderNumber: '87654321' })).toMatchObject({ kind: 'not-own' });
     } finally {
       vi.useRealTimers();
