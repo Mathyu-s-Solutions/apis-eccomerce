@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { DeferredWrites } from '../prisma/deferred-writes';
+import { DeferredWrites, inTickWindow } from '../prisma/deferred-writes';
 import {
   type ApiKeyRecord,
   ApiKeyStore,
@@ -19,6 +19,11 @@ export const KEY_MAX_AGE_MS = 2 * 60 * 60_000;
 const MAX_CACHED_KEYS = 10_000;
 /** Un contador que no se puede escribir tantas veces seguidas se descarta (key o cliente borrados). */
 const MAX_WRITE_FAILURES = 3;
+/**
+ * Lo que vale en memoria que la base dijo "sin cuota" (429) antes de volver a preguntarle aunque
+ * esté dormida: lo mismo que una key en memoria, por si esta instancia no recibe el tick.
+ */
+export const OVER_MAX_AGE_MS = KEY_MAX_AGE_MS;
 
 /** Con menos saldo que esto, la cuota se cobra en la base: exacta aunque haya 2 instancias. */
 export function exactMargin(limit: number): number {
@@ -71,6 +76,8 @@ interface Counter {
   /** Lo consumido en esta instancia que aún no está en la base (puede ser negativo: devoluciones). */
   pending: number;
   failures: number;
+  /** La base dijo que no alcanza (429) con este límite, a esta hora (ms). Ver `knownOver`. */
+  over: { limit: number; at: number } | null;
   /** Serializa lo que lee o escribe la base para este contador. */
   lock: Promise<unknown>;
 }
@@ -82,11 +89,15 @@ interface Counter {
  * 5 min la tenía despierta el 66% del tiempo. Por eso:
  *  - Las keys se guardan en memoria y se refrescan cuando la base está despierta por el tick
  *    (cada 30 min). Una key revocada sigue sirviendo hasta el próximo tick; un plan recién
- *    activado se ve al toque: antes de responder 429 o 403 se relee la key.
+ *    activado se ve antes de responder 403 o el primer 429, porque se relee la key (tras ese
+ *    429, en la ventana del tick: ver `knownOver`).
  *  - La cuota se cuenta en memoria y se escribe en el tick (DeferredWrites). Cerca del límite
  *    (exactMargin) se cobra en la base como antes, con la sentencia atómica
  *    `... WHERE used + n <= limit RETURNING used`: si dos requests compiten por la última
  *    unidad, solo una pasa, aunque sean de instancias distintas.
+ *  - Sin cuota (la base ya respondió 429), los reintentos se rechazan en memoria hasta que la
+ *    base esté despierta por el tick: un cliente con el plan vencido que reintentaba cada 5 min
+ *    la tuvo encendida día y noche (20-dic). Ver `knownOver`.
  *
  * Keys con dueño: la cuota es la del plan del cliente para esa API (`plan_usage`, compartida
  * por todas sus keys); `usage_counters` sigue contando por key para mostrar el consumo de cada
@@ -100,6 +111,8 @@ export class PrismaApiKeyStore extends ApiKeyStore {
   /** Consumo por key (informativo) de las keys con dueño, aún sin escribir: `apiKeyId|period` → n. */
   private readonly keyCounts = new Map<string, number>();
   private readonly keyFailures = new Map<string, number>();
+  /** Reloj (los tests lo fijan). */
+  now: () => number = () => Date.now();
 
   // A propósito NO siembra DEV_API_KEY: una key de desarrollo guardada en la BD
   // compartida quedaría válida en producción. Las keys reales se crean con
@@ -142,6 +155,8 @@ export class PrismaApiKeyStore extends ApiKeyStore {
     const period = currentPeriod();
     const scope = quotaScope(record, product);
     const c = this.counter(scope, record, period);
+    // Ya sin cuota: el mismo 429 que dio la base, sin despertarla.
+    if (this.knownOver(c, scope.limit, units)) throw new QuotaExceededError(scope.limit!, period);
     await this.ensureBase(c);
     const plan = scope.kind === 'plan' ? scope.plan : undefined;
 
@@ -159,7 +174,11 @@ export class PrismaApiKeyStore extends ApiKeyStore {
       // La key en memoria puede tener el plan de antes (p. ej. se lo activaron hace un rato).
       const fresh = await this.reload(record.id);
       const freshScope = fresh && quotaScope(fresh, product);
-      if (!fresh || !freshScope || freshScope.limit === scope.limit || (freshScope.limit !== null && scope.limit !== null && freshScope.limit < scope.limit)) throw err;
+      if (!fresh || !freshScope || freshScope.limit === scope.limit || (freshScope.limit !== null && scope.limit !== null && freshScope.limit < scope.limit)) {
+        // Hasta que cambie algo, los reintentos se rechazan sin ir a la base.
+        if (scope.limit !== null) c.over = { limit: scope.limit, at: this.now() };
+        throw err;
+      }
       return this.consume(fresh, units, product);
     }
   }
@@ -236,6 +255,22 @@ export class PrismaApiKeyStore extends ApiKeyStore {
 
   // ─── Internos ─────────────────────────────────────────────────────────────
 
+  /**
+   * Se sabe sin ir a la base que este cobro no alcanza: la base ya respondió 429 a este contador
+   * con este mismo límite, hace menos de OVER_MAX_AGE_MS, y lo que dice la memoria (la base de
+   * entonces, o la que releyó el tick, más lo de esta instancia) sigue sin dejar espacio.
+   *
+   * En la ventana del tick no: la base está despierta de todos modos y se le pregunta, con lo que
+   * un plan recién activado se ve antes de responder 429. Fuera de ella, un plan nuevo se ve
+   * cuando el tick relee las keys (a lo más 30 min): el límite cambia y deja de coincidir.
+   */
+  private knownOver(c: Counter, limit: number | null, units: number): boolean {
+    if (!c.over || limit === null || c.base === null || c.over.limit !== limit) return false;
+    const now = this.now();
+    if (now - c.over.at >= OVER_MAX_AGE_MS || inTickWindow(now)) return false;
+    return c.base + c.pending + units > limit;
+  }
+
   private remember(keyHash: string, record: ApiKeyRecord | null): void {
     this.keys.delete(keyHash);
     if (this.keys.size >= MAX_CACHED_KEYS) this.keys.delete(this.keys.keys().next().value!);
@@ -257,7 +292,7 @@ export class PrismaApiKeyStore extends ApiKeyStore {
     const product = scope.kind === 'plan' ? scope.product : '';
     const id = `${table}|${owner}|${product}|${period}`;
     let c = this.counters.get(id);
-    if (!c) this.counters.set(id, (c = { table, owner, product, period, base: null, pending: 0, failures: 0, lock: Promise.resolve() }));
+    if (!c) this.counters.set(id, (c = { table, owner, product, period, base: null, pending: 0, failures: 0, over: null, lock: Promise.resolve() }));
     return c;
   }
 
@@ -339,6 +374,7 @@ export class PrismaApiKeyStore extends ApiKeyStore {
         throw new QuotaExceededError(limit ?? 0, period);
       }
       c.base = rows[0].used;
+      c.over = null;
       if (scope.kind === 'plan') this.countKey(record.id, period, units);
       return toUsage(limit, period, c.base + c.pending, scope.kind === 'plan' ? scope.plan : undefined);
     });
