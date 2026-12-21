@@ -67,6 +67,8 @@ function view(s: TrackingSubscription) {
 @Injectable()
 export class TrackingSubscriptionsService {
   private readonly logger = new Logger(TrackingSubscriptionsService.name);
+  /** Las guías que el tick de la :00 dejó para el de la :30 (ver planHalfHour). */
+  private halfHour: TrackingSubscription[] = [];
 
   constructor(
     private readonly prisma: PrismaService,
@@ -253,11 +255,59 @@ export class TrackingSubscriptionsService {
       return 'error';
     }
 
+    return this.apply(s, tracking, now);
+  }
+
+  /**
+   * Para el tick de la :00, con la base despierta: guarda en memoria las guías que vencen hasta
+   * `horizon` (las que se revisan cada 30 min), para que el tick de la :30 las rastree sin leer
+   * la base. Devuelve cuándo vence la próxima de las demás.
+   */
+  async planHalfHour(horizon: Date): Promise<Date | null> {
+    const [soon, later] = await Promise.all([
+      this.prisma.trackingSubscription.findMany({ where: { active: true, nextCheckAt: { lte: horizon } }, orderBy: { nextCheckAt: 'asc' }, take: 500 }),
+      this.prisma.trackingSubscription.aggregate({ where: { active: true, nextCheckAt: { gt: horizon } }, _min: { nextCheckAt: true } }),
+    ]);
+    this.halfHour = soon;
+    return later._min.nextCheckAt;
+  }
+
+  /**
+   * Tick de la :30: rastrea las guías que dejó el de la :00 sin tocar la base. Si una cambió,
+   * ahí sí la actualiza y encola el aviso (eso despierta la base, pero hay algo que avisar). Lo
+   * que no cambió, falló o ya no aparece lo vuelve a ver el tick de la :00 (en la base siguen
+   * vencidas). Una instancia que no corrió el de la :00 no tiene nada que revisar.
+   */
+  async checkHalfHour(concurrency = 5, now = new Date()): Promise<{ checked: number; changed: number; errors: number }> {
+    const subs = this.halfHour;
+    this.halfHour = [];
+    const stats = { checked: 0, changed: 0, errors: 0 };
+    let i = 0;
+    const lane = async () => {
+      while (i < subs.length) {
+        const s = subs[i++];
+        try {
+          const tracking = await this.current(s);
+          if (!tracking) throw new Error('El courier ya no encuentra la guía.');
+          stats.checked++;
+          if (fingerprint(tracking) !== s.fingerprint && (await this.apply(s, tracking, now)) === 'changed') stats.changed++;
+        } catch (err) {
+          stats.errors++;
+          this.logger.warn(`Guía ${s.product} ${s.id} (turno de la :30): ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(concurrency, subs.length) }, lane));
+    return stats;
+  }
+
+  /** Guarda el estado nuevo de una guía y encola el aviso si cambió. */
+  private async apply(s: TrackingSubscription, tracking: TrackingResult, now: Date): Promise<'changed' | 'same'> {
     const fp = fingerprint(tracking);
     const changed = fp !== s.fingerprint;
     const expired = now.getTime() - s.createdAt.getTime() > MAX_AGE_MS;
     await this.prisma.trackingSubscription.update({
-      where: { id },
+      where: { id: s.id },
       data: {
         status: tracking.status,
         fingerprint: fp,

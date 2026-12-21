@@ -6,8 +6,8 @@ import type { PrismaService } from '../src/prisma/prisma.service';
 
 const at = (iso: string) => new Date(`2026-12-21T${iso}:00Z`);
 
-/** El worker con todo de mentira: anota qué se llamó. */
-function worker(nextDue: Date | null = null) {
+/** El worker con todo de mentira: anota qué se llamó. `changed`: guías que cambian a la :30. */
+function worker(nextDue: Date | null = null, changed = 0) {
   const calls: string[] = [];
   const log = (name: string, value: unknown = {}) => async (...args: unknown[]) => {
     calls.push(name);
@@ -20,14 +20,18 @@ function worker(nextDue: Date | null = null) {
   const aggregate = (field: string) => async () => (calls.push('prisma.aggregate'), { _min: { [field]: nextDue } });
   const prisma = {
     enabled: true,
-    trackingSubscription: { aggregate: aggregate('nextCheckAt') },
     webhookDelivery: { aggregate: aggregate('nextAttemptAt') },
     sunatDocument: { aggregate: aggregate('nextCheckAt') },
   } as unknown as PrismaService;
+  const subs = {
+    pollDue: log('subs.pollDue'),
+    planHalfHour: async () => (calls.push('subs.planHalfHour'), nextDue),
+    checkHalfHour: async () => (calls.push('subs.checkHalfHour'), { checked: 15, changed, errors: 0 }),
+  };
   const statusModes: unknown[] = [];
   const cron = new CronController(
     { cron: { secret: 'secreto' } } as unknown as AppConfig,
-    { pollDue: log('subs.pollDue') } as never,
+    subs as never,
     { dispatchDue: log('webhooks.dispatchDue') } as never,
     { pollDue: log('sunat.pollDue') } as never,
     { runDue: log('notifications.runDue') } as never,
@@ -45,13 +49,13 @@ function worker(nextDue: Date | null = null) {
 describe('tick: solo el de la :00 usa la base', () => {
   afterEach(() => vi.useRealTimers());
 
-  it('a la :30, sin nada que venza, no toca la base', async () => {
+  it('a la :30, sin nada que venza, rastrea desde la memoria y no toca la base', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(at('10:30'));
     const w = worker();
     const r = await w.cron.tick('secreto');
-    expect(r).toMatchObject({ halfHour: true, usedDb: false });
-    expect(w.calls.filter((c) => c.startsWith('subs.') || c.startsWith('webhooks.') || c.startsWith('sunat.') || c.startsWith('prisma.') || c.startsWith('deferred.'))).toEqual([]);
+    expect(r).toMatchObject({ halfHour: true, usedDb: false, tracking: { checked: 15, changed: 0 } });
+    expect(w.calls.filter((c) => c.startsWith('subs.') || c.startsWith('webhooks.') || c.startsWith('sunat.') || c.startsWith('prisma.') || c.startsWith('deferred.'))).toEqual(['subs.checkHalfHour']);
     expect(w.calls).toEqual(expect.arrayContaining(['shalom.checkProxies', 'shalom.warmupTracking', 'pro.keepAliveCached', 'status.runChecks']));
     expect(w.calls).not.toContain('pro.keepAliveSessions');
     expect(w.statusModes).toEqual([{ light: true }]);
@@ -62,10 +66,10 @@ describe('tick: solo el de la :00 usa la base', () => {
     vi.setSystemTime(at('11:00'));
     const w = worker(at('11:30'));
     await w.cron.tick('secreto');
-    expect(w.calls).toEqual(expect.arrayContaining(['deferred.flush', 'subs.pollDue', 'webhooks.dispatchDue', 'sunat.pollDue', 'notifications.runDue', 'pro.keepAliveSessions', 'prisma.aggregate']));
+    expect(w.calls).toEqual(expect.arrayContaining(['deferred.flush', 'subs.pollDue', 'webhooks.dispatchDue', 'sunat.pollDue', 'notifications.runDue', 'pro.keepAliveSessions', 'subs.planHalfHour', 'prisma.aggregate']));
     const [, , now, dueBy] = w.polled[0] as [number, number, Date, Date];
     expect(dueBy.getTime() - now.getTime()).toBe(31 * 60_000);
-    // Algo vence a la :30 (una guía de cada 30 min): ese turno sí trabaja con la base.
+    // Vence algo que no está en memoria (p. ej. un webhook por reintentar): ese turno usa la base.
     vi.setSystemTime(at('11:30'));
     w.calls.length = 0;
     expect(await w.cron.tick('secreto')).toMatchObject({ halfHour: true, usedDb: true });
@@ -81,6 +85,15 @@ describe('tick: solo el de la :00 usa la base', () => {
     vi.setSystemTime(at('11:30'));
     w.calls.length = 0;
     expect(await w.cron.tick('secreto')).toMatchObject({ usedDb: false });
+    expect(w.calls).not.toContain('subs.pollDue');
+  });
+
+  it('si una guía cambió a la :30, manda los avisos al toque', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(at('10:30'));
+    const w = worker(null, 1);
+    await w.cron.tick('secreto');
+    expect(w.calls).toEqual(expect.arrayContaining(['subs.checkHalfHour', 'webhooks.dispatchDue']));
     expect(w.calls).not.toContain('subs.pollDue');
   });
 });

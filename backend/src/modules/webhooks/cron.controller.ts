@@ -17,7 +17,8 @@ import { PrismaService } from '../../prisma/prisma.service';
 
 /**
  * En el tick de la :00 se revisan también las guías que vencen antes del de la :30 (las de cada
- * 1-2 h quedan en la :00 desde entonces). Solo las de cada 30 min hacen trabajar la base a la :30.
+ * 1-2 h quedan en la :00 desde entonces). Las de cada 30 min las rastrea el de la :30 desde la
+ * memoria (planHalfHour), sin la base.
  */
 const PULL_FORWARD_MS = 31 * 60_000;
 
@@ -32,8 +33,10 @@ const PULL_FORWARD_MS = 31 * 60_000;
  *    SUNAT por vencer, consumo de Neon), corre los chequeos de la página de estado y poda el
  *    registro de requests. Al final anota cuándo vence lo próximo.
  *  - :30: lo que no usa la base (proxy de Shalom, navegador de rastreo, sesiones de Shalom Pro
- *    en memoria, chequeos de estado, que se guardan a la :00 salvo que algo cambie). Las guías,
- *    los webhooks y los comprobantes solo si algo vence: ahí sí despierta la base.
+ *    en memoria, chequeos de estado, que se guardan a la :00 salvo que algo cambie) y rastrea
+ *    desde la memoria las guías de cada 30 min: solo si una cambió despierta la base para avisar.
+ *    Si vence algo más (otra guía, un webhook por reintentar, un comprobante pendiente), hace
+ *    el trabajo con la base como antes.
  * Con la :30 sin base el tick gasta la mitad (unas 0,7 CU-h al día menos).
  */
 @ApiExcludeController()
@@ -89,7 +92,7 @@ export class CronController {
     const neon = await this.neon.check();
     // Mantiene vivas las sesiones de Shalom Pro (rolling session ~1 h). No lanza.
     const keepAlive = await this.shalomPro.keepAliveSessions().catch(() => null);
-    await this.planDbWork();
+    await this.planDbWork(now);
     await warmup;
     return { tracking, deliveries, sunat, notifications, requestLog, neon, status: await status, keepAlive, proxies };
   }
@@ -108,23 +111,31 @@ export class CronController {
       const tracking = await this.subs.pollDue();
       const deliveries = await this.webhooks.dispatchDue();
       const sunat = await this.sunat.pollDue();
-      await this.planDbWork();
+      await this.planDbWork(new Date());
       work = { tracking, deliveries, sunat };
+    } else {
+      const tracking = await this.subs.checkHalfHour();
+      // Hubo cambios: la base ya se despertó para guardarlos; los avisos salen ahora.
+      const deliveries = tracking.changed ? await this.webhooks.dispatchDue() : undefined;
+      work = { tracking, deliveries };
     }
     await warmup;
     return { halfHour: true, usedDb: due, ...work, status: await status, keepAlive, proxies };
   }
 
-  /** Cuándo vence lo próximo que necesita la base (para el turno de la :30). No lanza. */
-  private async planDbWork(): Promise<void> {
+  /**
+   * Deja en memoria las guías que el turno de la :30 rastrea sin la base, y anota cuándo vence
+   * lo próximo que sí la necesita. No lanza.
+   */
+  private async planDbWork(now: Date): Promise<void> {
     if (!this.prisma.enabled) return;
     try {
       const [subs, deliveries, documents] = await Promise.all([
-        this.prisma.trackingSubscription.aggregate({ where: { active: true }, _min: { nextCheckAt: true } }),
+        this.subs.planHalfHour(new Date(now.getTime() + PULL_FORWARD_MS)),
         this.prisma.webhookDelivery.aggregate({ where: { status: 'pending' }, _min: { nextAttemptAt: true } }),
         this.prisma.sunatDocument.aggregate({ where: { status: 'PENDIENTE', nextCheckAt: { not: null } }, _min: { nextCheckAt: true } }),
       ]);
-      const times = [subs._min.nextCheckAt, deliveries._min.nextAttemptAt, documents._min.nextCheckAt].filter((d): d is Date => !!d);
+      const times = [subs, deliveries._min.nextAttemptAt, documents._min.nextCheckAt].filter((d): d is Date => !!d);
       this.deferred.planDbWork(times.length ? new Date(Math.min(...times.map((d) => d.getTime()))) : null);
     } catch {
       // Sin plan, el turno de la :30 no usa la base: lo que venza espera al de la :00.
