@@ -35,6 +35,13 @@ const MIN = 60_000;
 const OWN_TRACKING_TTL_MS = 30 * MIN;
 /** Las listas de envíos de una cuenta: una consulta por lista sirve para todas sus guías. */
 const PRO_LISTS_TTL_MS = 5 * MIN;
+/**
+ * La lista de cuentas conectadas (GET /pro/accounts) se lee de la base una vez cada tanto por
+ * cliente: hay clientes que la piden antes de cada guía, cada pocos minutos, y cada pedido con la
+ * base dormida la despertaba (21-dic). Conectar o desconectar en esta instancia la renueva al
+ * toque; lo hecho en otra instancia se ve a lo más tras este tiempo.
+ */
+const ACCOUNTS_TTL_MS = 2 * HOUR;
 /** Si no se pudo entrar a una cuenta para rastrear, no se reintenta (un captcha cada vez) por este tiempo. */
 const TRACKING_LOGIN_RETRY_MS = 15 * MIN;
 
@@ -413,6 +420,7 @@ export class ShalomProService {
   // Rastreo por Shalom Pro: lo leído de la base por cliente y las listas de envíos de cada cuenta.
   private readonly ownTracking = new TtlCache<OwnTracking>(OWN_TRACKING_TTL_MS);
   private readonly proLists = new TtlCache<Array<Record<string, any>>>(PRO_LISTS_TTL_MS);
+  private readonly accountsList = new TtlCache<ShalomProAccountView[]>(ACCOUNTS_TTL_MS);
   private readonly trackingLoginFailed = new Map<string, number>();
 
   constructor(
@@ -476,6 +484,7 @@ export class ShalomProService {
     // El rastreo usa la cuenta del cliente: que la vuelva a mirar (pudo cambiar la contraseña).
     this.trackingAuth?.forget(userId);
     this.ownTracking.delete(userId);
+    this.accountsList.delete(userId);
     return view(account);
   }
 
@@ -551,8 +560,11 @@ export class ShalomProService {
 
   /** Las cuentas conectadas, de la primera a la última. */
   async accounts(userId: string): Promise<ShalomProAccountView[]> {
-    const rows = await this.db().shalomProAccount.findMany({ where: { userId }, orderBy: { createdAt: 'asc' } });
-    return rows.map(view);
+    const list = await this.accountsList.get(userId, async () => {
+      const rows = await this.db().shalomProAccount.findMany({ where: { userId }, orderBy: { createdAt: 'asc' } });
+      return rows.map(view);
+    });
+    return list.map((a) => ({ ...a }));
   }
 
   async account(userId: string, ref: string = DEFAULT_PRO_ACCOUNT): Promise<ShalomProAccountView> {
@@ -571,6 +583,7 @@ export class ShalomProService {
     await this.logConnection(account, 'disconnect');
     this.trackingAuth?.forget(userId);
     this.ownTracking.delete(userId);
+    this.accountsList.delete(userId);
     if (jar) void this.client.request(jar, 'POST', '/auth/logout').catch(() => undefined);
   }
 

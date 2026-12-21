@@ -675,6 +675,30 @@ describe('ShalomProService', () => {
     await pro.service.connect('user-1', { email: 'n1@b.pe', password: 'x' }, 'tienda-1', limit);
   });
 
+  it('la lista de cuentas se lee de la base una vez y se renueva al conectar o desconectar', async () => {
+    const pro = fakePro();
+    const limit = PRO_ACCOUNTS_LIMIT.plataforma;
+    await pro.service.connect('user-1', { email: 'a@b.pe', password: 'x' }, 'tienda-a', limit);
+    const prisma = (pro.service as any).prisma;
+    let reads = 0;
+    const findMany = prisma.shalomProAccount.findMany;
+    prisma.shalomProAccount.findMany = (args: any) => (reads++, findMany(args));
+
+    // Un cliente que la pide antes de cada guía, cada pocos minutos: una sola lectura.
+    for (let i = 0; i < 5; i++) expect((await pro.service.accounts('user-1')).map((a) => a.account)).toEqual(['tienda-a']);
+    expect(reads).toBe(1);
+
+    await pro.service.connect('user-1', { email: 'b@b.pe', password: 'y' }, 'tienda-b', limit);
+    reads = 0;
+    expect((await pro.service.accounts('user-1')).map((a) => a.account)).toEqual(['tienda-a', 'tienda-b']);
+    await pro.service.disconnect('user-1', 'tienda-a');
+    expect((await pro.service.accounts('user-1')).map((a) => a.account)).toEqual(['tienda-b']);
+    expect(reads).toBe(2);
+    // Lo que recibe el cliente es una copia: cambiarla no toca la lista guardada.
+    (await pro.service.accounts('user-1'))[0].account = 'otra';
+    expect((await pro.service.accounts('user-1'))[0].account).toBe('tienda-b');
+  });
+
   it('con varias cuentas crea cada guía con la que se indica y pide sus PDFs con la misma', async () => {
     const pro = fakePro();
     const limit = PRO_ACCOUNTS_LIMIT.empresarial;
