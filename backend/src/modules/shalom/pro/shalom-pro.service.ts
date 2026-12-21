@@ -6,6 +6,7 @@ import { quotaScope } from '../../../auth/plan-quota';
 import { TtlCache } from '../../../common/cache/ttl-cache';
 import { SecretBox } from '../../../common/crypto/secret-box';
 import { UpstreamError } from '../../../common/errors/upstream.error';
+import { inTickWindow } from '../../../prisma/deferred-writes';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { ShalomTrackingAuth } from '../shalom-tracking-auth';
 import {
@@ -673,7 +674,7 @@ export class ShalomProService {
       .upsert({ where: { oseId }, create: { oseId, ...record }, update: record })
       .catch((err) => this.logger.error(`No se registró la guía ${orderNumber} (ose_id ${oseId}) de ${userId}: ${String(err)}`));
     // Rastreable por Shalom Pro desde ya en esta instancia, sin volver a leer la base.
-    this.ownTracking.peek(userId)?.shipments.unshift({ oseId, orderNumber, accountRef: account.ref, createdAt: new Date() });
+    this.ownTracking.stale(userId)?.shipments.unshift({ oseId, orderNumber, accountRef: account.ref, createdAt: new Date() });
     // El rastreo de esta guía ya conoce su ose_id (se guarda un hash, no la clave).
     if (orderCode) {
       await guideKey(orderNumber, orderCode)
@@ -786,11 +787,15 @@ export class ShalomProService {
    *
    * La base se lee una vez cada OWN_TRACKING_TTL_MS por cliente (hay clientes que consultan cada
    * pocos minutos y la base duerme si nadie la toca), y la sesión no se guarda tras cada consulta:
-   * el keepalive del cron la guarda cada 30 min.
+   * el keepalive del cron la guarda cada hora. Vencida, la lista que ya se leyó sigue sirviendo
+   * hasta que la base esté despierta por el tick (inTickWindow): releerla a cualquier hora
+   * despertaba la base cada 30 min por cada cliente que rastrea. Las guías que crea esta
+   * instancia se agregan al toque (createShipment).
    */
   async trackOwn(userId: string, by: { oseId: string } | { orderNumber: string }): Promise<ProTrack> {
     if (!this.prisma.enabled || !this.secrets.available) return { kind: 'not-own' };
-    const own = await this.ownTracking.get(userId, () => this.loadOwnTracking(userId));
+    const stale = this.ownTracking.stale(userId);
+    const own = stale && !inTickWindow(Date.now()) ? stale : await this.ownTracking.get(userId, () => this.loadOwnTracking(userId));
     const shipment = 'oseId' in by ? own.shipments.find((s) => s.oseId === by.oseId) : own.shipments.find((s) => s.orderNumber === by.orderNumber);
     if (!shipment) return { kind: 'not-own' };
     const account = this.creatorAccount(own, shipment);
@@ -1052,8 +1057,8 @@ export class ShalomProService {
 
   /**
    * Renueva en BD la sesión de Shalom Pro de cada cuenta conectada haciendo un
-   * ping a /auth/me. El cron lo llama cada 30 min para evitar que la sesión
-   * (enviashalom_session, TTL rodante de ~1 h) expire entre guías.
+   * ping a /auth/me. El cron lo llama a la :00 (y a la :30 keepAliveCached, sin base) para
+   * evitar que la sesión (enviashalom_session, TTL rodante de ~1 h) expire entre guías.
    */
   async keepAliveSessions(): Promise<{ ok: number; expired: number; errors: number }> {
     const counts = { ok: 0, expired: 0, errors: 0 };
@@ -1086,6 +1091,32 @@ export class ShalomProService {
       }),
     );
     this.logger.log(`keepAliveSessions: ok=${counts.ok} expired=${counts.expired} errors=${counts.errors}`);
+    return counts;
+  }
+
+  /**
+   * Turno de la :30: el mismo ping, solo con las sesiones que esta instancia tiene en memoria y
+   * sin leer ni escribir la base (el de la :00 guarda la sesión renovada).
+   */
+  async keepAliveCached(): Promise<{ ok: number; expired: number; errors: number }> {
+    const counts = { ok: 0, expired: 0, errors: 0 };
+    await Promise.all(
+      [...this.sessions.entries()].map(async ([key, { jar }]) => {
+        try {
+          const res = await this.client.request(jar, 'GET', '/auth/me');
+          if (res.status < 300) counts.ok++;
+          else counts.errors++;
+        } catch (err) {
+          if (err instanceof ShalomProSessionExpired) {
+            counts.expired++;
+            this.sessions.delete(key);
+          } else {
+            this.logger.warn(`keepAliveCached ${key}: ${String(err)}`);
+            counts.errors++;
+          }
+        }
+      }),
+    );
     return counts;
   }
 

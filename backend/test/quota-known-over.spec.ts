@@ -89,19 +89,19 @@ describe('cuota agotada: los reintentos no despiertan la base', () => {
     expect(db.calls).toContain('$queryRaw');
 
     db.calls.length = 0;
-    for (const t of ['10:12', '10:17', '10:22', '10:27']) {
+    for (const t of ['10:12', '10:17', '10:22', '10:27', '10:32', '10:57']) {
       s.now = () => at(t);
       expect(await rejection(s.consume(key, 1, 'shalom'))).toEqual(first);
     }
     expect(db.calls).toEqual([]);
 
-    // En la ventana del tick la base está despierta de todos modos: se le pregunta de nuevo.
-    s.now = () => at('10:30');
+    // En la ventana del tick (a la :00) la base está despierta de todos modos: se le pregunta de nuevo.
+    s.now = () => at('11:00');
     expect(await rejection(s.consume(key, 1, 'shalom'))).toEqual(first);
     expect(db.calls).toContain('apiKey.findUnique');
 
     db.calls.length = 0;
-    s.now = () => at('10:35');
+    s.now = () => at('11:05');
     await rejection(s.consume(key, 1, 'shalom'));
     expect(db.calls).toEqual([]);
     // Nada se cobró.
@@ -119,7 +119,7 @@ describe('cuota agotada: los reintentos no despiertan la base', () => {
     s.now = () => at('10:12');
     await rejection(s.consume(key, 1, 'shalom'));
 
-    s.now = () => at('10:31');
+    s.now = () => at('11:01');
     expect(await s.consume(key, 1, 'shalom')).toMatchObject({ plan: 'plataforma', limit: null });
   });
 

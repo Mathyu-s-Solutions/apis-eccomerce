@@ -88,7 +88,7 @@ interface Counter {
  * Neon se apaga tras 5 min sin uso y cobra el tiempo encendido; un cliente que llamaba cada
  * 5 min la tenía despierta el 66% del tiempo. Por eso:
  *  - Las keys se guardan en memoria y se refrescan cuando la base está despierta por el tick
- *    (cada 30 min). Una key revocada sigue sirviendo hasta el próximo tick; un plan recién
+ *    completo (cada hora, a la :00). Una key revocada sigue sirviendo hasta el próximo tick; un plan recién
  *    activado se ve antes de responder 403 o el primer 429, porque se relee la key (tras ese
  *    429, en la ventana del tick: ver `knownOver`).
  *  - La cuota se cuenta en memoria y se escribe en el tick (DeferredWrites). Cerca del límite
@@ -262,7 +262,7 @@ export class PrismaApiKeyStore extends ApiKeyStore {
    *
    * En la ventana del tick no: la base está despierta de todos modos y se le pregunta, con lo que
    * un plan recién activado se ve antes de responder 429. Fuera de ella, un plan nuevo se ve
-   * cuando el tick relee las keys (a lo más 30 min): el límite cambia y deja de coincidir.
+   * cuando el tick relee las keys (a lo más 1 h): el límite cambia y deja de coincidir.
    */
   private knownOver(c: Counter, limit: number | null, units: number): boolean {
     if (!c.over || limit === null || c.base === null || c.over.limit !== limit) return false;

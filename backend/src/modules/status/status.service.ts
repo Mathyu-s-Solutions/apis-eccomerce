@@ -30,14 +30,18 @@ const TRACKED_RECENTLY_MS = 5 * 60_000;
 /**
  * Modo navegador (pasivo): el chequeo del rastreo no hace una búsqueda propia para no gastar
  * DataImpulse. Se marca "up" si se rastreó una guía completa en esta ventana —algo más que un
- * turno del worker (30 min), para que el rastreo de suscripciones del tick anterior cuente—.
+ * turno completo del worker (1 h: a la :30 las suscripciones solo se revisan si vence alguna),
+ * para que el rastreo de suscripciones del tick anterior cuente—.
  */
-const PASSIVE_TRACKED_MS = 35 * 60_000;
+const PASSIVE_TRACKED_MS = 65 * 60_000;
+/** Chequeos que leen o escriben la base: no corren en el turno liviano de la :30. */
+const NEEDS_DB = new Set(['api', 'sunat-exchange']);
 
 export type StatusSummary =
   | { skipped: 'sin base de datos' }
   | { failed: true }
-  | { checked: number; down: string[]; degraded: string[]; alerts: AlertsSummary };
+  | { checked: number; down: string[]; degraded: string[]; alerts: AlertsSummary }
+  | { checked: number; down: string[]; degraded: string[]; deferred: number };
 
 function get(url: string | URL, signal: AbortSignal, headers: Record<string, string> = {}): Promise<Response> {
   return fetch(url, { signal, headers: { 'user-agent': UA, ...headers } });
@@ -70,6 +74,10 @@ const shiftDays = (date: string, days: number) => new Date(Date.parse(`${date}T1
 @Injectable()
 export class StatusService {
   private readonly logger = new Logger(StatusService.name);
+  /** Chequeos del turno liviano que esperan al tick completo para guardarse. */
+  private pending: Array<CheckResult & { checkedAt: Date }> = [];
+  /** Último estado conocido de cada componente (para saber si algo cambió sin leer la base). */
+  private readonly last = new Map<string, CheckResult['status']>();
 
   constructor(
     @Inject(CONFIG_TOKEN) private readonly config: AppConfig,
@@ -81,15 +89,23 @@ export class StatusService {
     private readonly exchange: ExchangeRateService,
   ) {}
 
-  /** Corre todos los chequeos, los guarda y avisa al admin si algo se cayó o volvió. Nunca lanza. */
-  async runChecks(): Promise<StatusSummary> {
+  /**
+   * Corre todos los chequeos, los guarda y avisa al admin si algo se cayó o volvió. Nunca lanza.
+   *
+   * `light` (turno de la :30): sin los chequeos que usan la base, y sin guardar nada si todo
+   * sigue como estaba: los resultados esperan en memoria al tick completo de la :00, que los
+   * guarda con su hora. Si algo cambió (se cayó, se puso lento o volvió) se guarda y se avisa
+   * al toque, aunque eso despierte la base.
+   */
+  async runChecks(opts: { light?: boolean } = {}): Promise<StatusSummary> {
     if (!this.prisma.enabled) return { skipped: 'sin base de datos' };
     try {
       const checkedAt = new Date();
       // El último error de cada chequeo: va en la alerta al admin, nunca a la página.
       const errors = new Map<string, unknown>();
+      const probes = opts.light ? this.probes().filter((p) => !NEEDS_DB.has(p.id)) : this.probes();
       const results = await Promise.all(
-        this.probes().map((p) =>
+        probes.map((p) =>
           runProbe(p, {
             onError: (probe, err) => {
               errors.set(probe.id, err);
@@ -98,10 +114,25 @@ export class StatusService {
           }),
         ),
       );
-      await this.prisma.statusCheck.createMany({ data: results.map((r) => ({ ...r, checkedAt })), skipDuplicates: true });
+      const ids = (status: CheckResult['status']) => results.filter((r) => r.status === status).map((r) => r.component);
+      // Sin saber cómo estaba (instancia nueva), "up" no es noticia.
+      const changed = results.some((r) => (this.last.get(r.component) ?? 'up') !== r.status);
+      for (const r of results) this.last.set(r.component, r.status);
+      if (opts.light && !changed) {
+        this.pending.push(...results.map((r) => ({ ...r, checkedAt })));
+        return { checked: results.length, down: ids('down'), degraded: ids('degraded'), deferred: this.pending.length };
+      }
+      const earlier = this.pending;
+      this.pending = [];
+      try {
+        await this.prisma.statusCheck.createMany({ data: [...earlier, ...results.map((r) => ({ ...r, checkedAt }))], skipDuplicates: true });
+      } catch (e) {
+        // Lo del turno liviano vuelve a esperar (sin crecer sin fin si la base no responde).
+        this.pending = [...earlier, ...this.pending].slice(-200);
+        throw e;
+      }
       await this.prisma.statusCheck.deleteMany({ where: { checkedAt: { lt: new Date(Date.now() - RETENTION_DAYS * 86_400_000) } } });
       const alerts = await this.alerts.notify(results, errors, checkedAt);
-      const ids = (status: CheckResult['status']) => results.filter((r) => r.status === status).map((r) => r.component);
       return { checked: results.length, down: ids('down'), degraded: ids('degraded'), alerts };
     } catch (e) {
       this.logger.error(`No se pudieron guardar los chequeos de estado: ${String(e)}`);

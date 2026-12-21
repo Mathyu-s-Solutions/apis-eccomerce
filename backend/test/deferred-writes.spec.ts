@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DeferredWrites, type DeferredWriter, inTickWindow } from '../src/prisma/deferred-writes';
+import { DeferredWrites, type DeferredWriter, inTickWindow, isHalfHourTick, noteDbWorkDue } from '../src/prisma/deferred-writes';
 
 const at = (hhmm: string) => Date.parse(`2026-12-01T${hhmm}:00Z`);
 
@@ -23,9 +23,32 @@ function writer(name: string, initial = 0) {
 }
 
 describe('escrituras diferidas (para no despertar Neon en cada request)', () => {
-  it('la ventana del tick son los primeros 5 minutos de cada media hora', () => {
-    expect(['00:00', '00:04', '05:30', '17:34'].map((t) => inTickWindow(at(t)))).toEqual([true, true, true, true]);
-    expect(['00:05', '00:29', '17:35', '23:59'].map((t) => inTickWindow(at(t)))).toEqual([false, false, false, false]);
+  it('la ventana del tick son los primeros 5 minutos de cada hora (el de la :30 no usa la base)', () => {
+    expect(['00:00', '00:04', '05:00', '17:03'].map((t) => inTickWindow(at(t)))).toEqual([true, true, true, true]);
+    expect(['00:05', '00:29', '05:30', '17:34', '23:59'].map((t) => inTickWindow(at(t)))).toEqual([false, false, false, false, false]);
+  });
+
+  it('el turno de la :30 va de la :15 a la :45 (Cloud Scheduler llega unos segundos corrido)', () => {
+    expect(['10:29', '10:30', '10:31', '10:15', '10:44'].map((t) => isHalfHourTick(at(t)))).toEqual([true, true, true, true, true]);
+    expect(['10:00', '10:01', '09:59', '10:45', '10:14'].map((t) => isHalfHourTick(at(t)))).toEqual([false, false, false, false, false]);
+  });
+
+  it('a la :30 hay trabajo con la base solo si el tick de la :00 o una request dijo que vence', () => {
+    const d = new DeferredWrites();
+    // Instancia nueva, nada anotado: la :30 no usa la base.
+    expect(d.dbWorkDue(at('10:30'))).toBe(false);
+    d.planDbWork(new Date(at('11:05')));
+    expect(d.dbWorkDue(at('10:30'))).toBe(false);
+    d.planDbWork(new Date(at('10:30') + 30_000));
+    expect(d.dbWorkDue(at('10:30'))).toBe(true);
+    d.planDbWork(null);
+    expect(d.dbWorkDue(at('10:30'))).toBe(false);
+    // Un comprobante que SUNAT dejó pendiente después del tick: se reintenta a la :30.
+    noteDbWorkDue(new Date(at('10:20')));
+    expect(d.dbWorkDue(at('10:30'))).toBe(true);
+    // El siguiente tick completo vuelve a calcular todo.
+    d.planDbWork(null);
+    expect(d.dbWorkDue(at('10:30'))).toBe(false);
   });
 
   it('el tick escribe lo pendiente y relee; un writer que falla no frena a los demás', async () => {
@@ -42,16 +65,17 @@ describe('escrituras diferidas (para no despertar Neon en cada request)', () => 
     expect(b.calls).toEqual(['refresh']);
   });
 
-  it('tras un request solo escribe en la ventana del tick y a lo más cada 10 min', async () => {
+  it('tras un request solo escribe en la ventana del tick (a la :00) y a lo más cada 10 min', async () => {
     const d = new DeferredWrites();
     const a = writer('a', 1);
     d.register(a);
     expect(d.maybeFlush(at('10:07'))).toBeNull();
-    await d.maybeFlush(at('10:30'));
+    expect(d.maybeFlush(at('10:30'))).toBeNull();
+    await d.maybeFlush(at('11:00'));
     expect(a.calls).toEqual(['flush', 'refresh']);
     a.add(1);
-    expect(d.maybeFlush(at('10:33'))).toBeNull();
-    await d.maybeFlush(at('11:00'));
+    expect(d.maybeFlush(at('11:03'))).toBeNull();
+    await d.maybeFlush(at('12:01'));
     expect(a.calls).toEqual(['flush', 'refresh', 'flush', 'refresh']);
   });
 

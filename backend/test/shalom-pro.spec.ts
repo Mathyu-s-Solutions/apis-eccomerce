@@ -1,5 +1,5 @@
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { SecretBox } from '../src/common/crypto/secret-box';
 import { UpstreamError } from '../src/common/errors/upstream.error';
 import type { ApiKeyRecord } from '../src/auth/api-key.store';
@@ -766,6 +766,27 @@ describe('rastreo con la cuenta de Shalom Pro que creó la guía', () => {
     expect(await pro.service.trackOwn('user-1', { oseId: '999001' })).toMatchObject({ kind: 'found' });
     expect(pro.paths().filter(isList)).toHaveLength(1);
     expect(pro.logins()).toBe(1); // solo el de conectar
+  });
+
+  it('vencida, la lista leída de la base sigue sirviendo fuera del tick y se relee con la base despierta', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-12-21T02:10:00Z'));
+      const pro = fakePro({ lists: { transit: [{ serviceOrderIdEmpresarial: 999001, guideNumber: '87654321', status: 'en_transito' }] } });
+      await pro.service.connect('user-1', { email: 'ventas@tienda.pe', password: 'secreta' });
+      await pro.service.createShipment('user-1', shipment());
+      expect(await pro.service.trackOwn('user-1', { orderNumber: '87654321' })).toMatchObject({ kind: 'found' });
+      // Si se releyera la base, la guía ya no sería suya.
+      pro.shipments.clear();
+      // 40 min después (la lista venció a los 30) y fuera de la ventana del tick: no lee la base.
+      vi.setSystemTime(new Date('2026-12-21T02:50:00Z'));
+      expect(await pro.service.trackOwn('user-1', { orderNumber: '87654321' })).toMatchObject({ kind: 'found' });
+      // En la ventana del tick (a la :00) la base está despierta: se relee.
+      vi.setSystemTime(new Date('2026-12-21T03:01:00Z'));
+      expect(await pro.service.trackOwn('user-1', { orderNumber: '87654321' })).toMatchObject({ kind: 'not-own' });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('pendiente (sin dejar en la agencia) y entregada', async () => {
