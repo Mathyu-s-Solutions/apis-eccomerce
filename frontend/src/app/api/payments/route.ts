@@ -183,7 +183,7 @@ export async function POST(request: Request) {
  * La segunda captura en adelante (payment_proofs, position 1, 2…): en R2 si está
  * configurado (`proofs/{id}-2`…) y, si no o si falla, sus bytes en la BD.
  */
-async function saveExtraProofs(paymentId: string, extra: { mime: string; bytes: Buffer }[], r2: boolean): Promise<void> {
+async function saveExtraProofs(paymentId: string, extra: { mime: string; bytes: Buffer<ArrayBuffer> }[], r2: boolean): Promise<void> {
   for (const [i, proof] of extra.entries()) {
     const position = i + 1;
     let key: string | null = null;
