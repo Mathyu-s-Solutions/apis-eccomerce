@@ -37,6 +37,7 @@ model User {
   apiRequests   ApiRequest[]
   proConnections ShalomProConnection[]
   whatsappAccounts WhatsappAccount[]
+  exitSurveys   ExitSurvey[]
 
   @@map("users")
 }
@@ -304,6 +305,24 @@ model SentEmail {
   createdAt DateTime @default(now()) @map("created_at")
 
   @@map("sent_emails")
+}
+
+// Encuesta de salida: por qué no renovó un cliente. Una por cliente y vencimiento
+// (si vuelve a responder, se actualiza). La escribe el portal (/encuesta).
+model ExitSurvey {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  plans     String // los planes del correo, como se le mostraron
+  expiredAt DateTime @map("expired_at")
+  reason    String // lib/exit-reasons.ts del portal
+  comment   String?
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, expiredAt])
+  @@index([createdAt])
+  @@map("exit_surveys")
 }
 
 // Empresa emisora de un cliente en la API de SUNAT: su RUC, sus datos para el
