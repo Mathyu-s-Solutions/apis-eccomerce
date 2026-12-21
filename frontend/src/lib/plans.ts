@@ -120,7 +120,7 @@ export function proAccountsOfPlan(plan: string | undefined): number {
  */
 export const ANNUAL_MONTHS = 12;
 /** Meses de regalo del plan anual: paga 12 − esto. */
-export const ANNUAL_FREE_MONTHS: number = 2;
+export const ANNUAL_FREE_MONTHS: number = 1;
 
 /** Precio del año de un plan o pack que cuesta `monthlyPen` al mes. */
 export function annualPrice(monthlyPen: number): number {
