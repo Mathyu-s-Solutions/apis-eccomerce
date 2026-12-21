@@ -67,7 +67,7 @@ export default async function GuidePage({ params }: Props) {
           publisher,
         }}
       />
-      <div className="grid gap-12 lg:grid-cols-[minmax(0,1fr)_260px]">
+      <div className="grid grid-cols-1 gap-12 lg:grid-cols-[minmax(0,1fr)_260px]">
         <article className="min-w-0 max-w-3xl">
           <Breadcrumbs
             items={[
