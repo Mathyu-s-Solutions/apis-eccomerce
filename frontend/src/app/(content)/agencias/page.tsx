@@ -47,7 +47,7 @@ export default async function AgenciesIndexPage() {
         </p>
       </PageIntro>
 
-      <section className="grid items-start gap-10 lg:grid-cols-[minmax(0,420px)_1fr]">
+      <section className="grid grid-cols-1 items-start gap-10 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
         <div className="rounded-3xl border border-[var(--border)] bg-white p-4">
           <DirectoryMap points={dir.agencies} label={`Mapa de las ${dir.agencies.length} agencias de ${name} en el Perú`} />
         </div>

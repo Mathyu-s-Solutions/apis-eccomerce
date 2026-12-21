@@ -154,7 +154,7 @@ export default async function McpPage() {
               </li>
             ))}
           </ol>
-          <div className="mt-8 grid gap-6 lg:grid-cols-2">
+          <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-2">
             {mcpClients(site.id).map((c) => (
               <Card key={c.id} id={c.id} className="flex flex-col gap-3 p-5">
                 <div>
