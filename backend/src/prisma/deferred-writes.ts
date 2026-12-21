@@ -12,8 +12,14 @@ export interface DeferredWriter {
   refresh?(): Promise<void>;
 }
 
-/** Minutos de cada hora en que el tick completo (a la :00) tiene la base despierta. */
-const TICK_WINDOW_MIN = 5;
+/**
+ * Minutos de cada hora en que el tick de la :00 tiene la base despierta: desde la :02, porque
+ * antes rastrea las guías sin ella (~1,5 min), hasta la :07 (la base se apaga 5 min después de
+ * su última consulta). Desde la :00 cualquier request de esos primeros minutos (un cliente que
+ * reintenta en punto) la despertaba antes de que el tick la necesitara.
+ */
+const TICK_WINDOW_FROM_MIN = 2;
+const TICK_WINDOW_TO_MIN = 7;
 /** El turno de la :30 llega unos segundos tarde o temprano: de la :15 a la :45 es ese turno. */
 const HALF_HOUR_FROM_MIN = 15;
 const HALF_HOUR_TO_MIN = 45;
@@ -23,11 +29,12 @@ const DUE_SLACK_MS = 60_000;
 const MIN_GAP_MS = 10 * 60_000;
 
 /**
- * La base está despierta por el tick completo de la :00. El de la :30 es liviano y no la
- * despierta (ver CronController), así que fuera de estos minutos no se cuenta con ella.
+ * La base está despierta por el tick de la :00 (de la :02 a la :07). El de la :30 es liviano y
+ * no la despierta (ver CronController), así que fuera de estos minutos no se cuenta con ella.
  */
 export function inTickWindow(now: number): boolean {
-  return new Date(now).getUTCMinutes() < TICK_WINDOW_MIN;
+  const m = new Date(now).getUTCMinutes();
+  return m >= TICK_WINDOW_FROM_MIN && m < TICK_WINDOW_TO_MIN;
 }
 
 /** El turno de la :30 (el liviano). */
@@ -57,7 +64,7 @@ export function noteDbWorkDue(at: Date | null | undefined): void {
  * en cada request (cuota consumida, registro de requests, marcas de guías de Shalom) se junta
  * en memoria y se escribe cuando la base igual está despierta:
  *  - al empezar el tick completo (cada hora, a la :00), que la despierta de todos modos;
- *  - en cualquier request de los primeros minutos de cada hora, para que la otra
+ *  - en cualquier request de la ventana del tick (de la :02 a la :07), para que la otra
  *    instancia (Cloud Run levanta hasta 2) también escriba mientras el tick tiene la base
  *    despierta;
  *  - al apagarse la instancia (SIGTERM: Cloud Run da 10 s).

@@ -143,7 +143,7 @@ describe.skipIf(!url)('PrismaApiKeyStore (Postgres)', () => {
       s.now = () => Date.parse('2026-12-01T10:12:00Z');
       await expect(s.consume(key, 1, 'sunat')).rejects.toBeInstanceOf(QuotaExceededError);
       // En la ventana del tick (la base está despierta de todos modos) se relee la key.
-      s.now = () => Date.parse('2026-12-01T11:00:00Z');
+      s.now = () => Date.parse('2026-12-01T11:02:00Z');
       expect(await s.consume(key, 1, 'sunat')).toMatchObject({ plan: 'basico', limit: 1000, used: FREE_MONTHLY_LIMIT.sunat + 1 });
     });
 
