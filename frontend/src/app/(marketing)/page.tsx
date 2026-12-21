@@ -8,6 +8,7 @@ import { HubLanding } from '@/components/landing/hub-landing';
 import { OlvaLanding } from '@/components/landing/olva-landing';
 import { ShalomLanding } from '@/components/landing/shalom-landing';
 import { SunatLanding } from '@/components/landing/sunat-landing';
+import { IndependentNotice } from '@/components/site/independent-notice';
 
 export async function generateMetadata(): Promise<Metadata> {
   const site = await getSite();
@@ -80,6 +81,7 @@ export default async function LandingPage() {
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(structuredData(site, origin)) }} />
+      <IndependentNotice site={site} />
       {site.id === 'hub' && <HubLanding />}
       {site.id === 'shalom' && <ShalomLanding brand={site} apiUrl={apiUrl} />}
       {site.id === 'olva' && <OlvaLanding brand={site} apiUrl={apiUrl} />}
