@@ -1,9 +1,17 @@
 // Convierte el padrón de RENIEC (reniec.txt, ~6 GB, ~37 millones de filas,
-// pipe-delimited UTF-8) en el mismo formato de índice que el padrón RUC:
+// pipe-delimited UTF-8) en un índice por DNI. Columnas del txt (con cabecera):
+//   DNI|AP_PAT|AP_MAT|NOMBRES|FECHA_NAC|FCH_INSCRIPCION|FCH_EMISION|FCH_CADUCIDAD|
+//   UBIGEO_NAC|UBIGEO_DIR|DIRECCION|SEXO|EST_CIVIL|DIG_RUC|MADRE|PADRE
+// Guarda TODOS los campos (la consulta por DNI del admin los muestra). La dirección
+// a veces trae "|" interno y descuadra las columnas, así que las 5 últimas se toman
+// desde la derecha y lo del medio se vuelve a juntar como dirección.
 //
-//   data.bin       bloques gzip concatenados; cada bloque trae N filas ordenadas por DNI
-//                  ("dni|nombre\n") donde nombre = "AP_PAT AP_MAT NOMBRES"
-//   index.bin      por bloque: primer DNI (float64 LE), offset (float64 LE), largo (uint32 LE)
+//   data.bin       bloques gzip concatenados; cada bloque trae N filas ordenadas por
+//                  DNI, con las 16 columnas limpias separadas por "|"
+//   names.bin      bloques gzip concatenados, mismas filas en el mismo orden pero solo
+//                  "dni|AP_PAT AP_MAT NOMBRES\n": liviano, para la búsqueda por nombre
+//   index.bin      por bloque de data.bin: primer DNI (float64 LE), offset (float64 LE),
+//                  largo (uint32 LE)
 //   manifest.json  versión, totales y nombres de los archivos
 //
 //   node scripts/reniec-build.mjs <reniec.txt> <carpeta de salida> [--version AAAA-MM-DD]
@@ -103,29 +111,76 @@ log(`Repartidas ${totalRows.toLocaleString('es')} filas en 10 cubos`);
 // 4. Salida: ordenar cada cubo por DNI y escribir bloques gzip.
 fs.mkdirSync(outDir, { recursive: true });
 const dataPath = path.join(outDir, 'data.bin');
+const namesPath = path.join(outDir, 'names.bin');
 const dataFd = fs.openSync(dataPath, 'w');
+const namesFd = fs.openSync(namesPath, 'w');
 const MAX_BLOCKS = 200_000; // 37M / 512 ≈ 72k; holgura de sobra
 const indexBuf = Buffer.alloc(MAX_BLOCKS * INDEX_ENTRY);
 
 const EMPTY = new Set(['', '-']);
 const clean = (v) => { const t = (v ?? '').trim().replace(/\s+/g, ' '); return EMPTY.has(t) ? '' : t; };
 
+// Normaliza para la búsqueda por nombre: mayúsculas, sin tildes, solo A-Z y espacios.
+// DEBE coincidir carácter por carácter con normalizeName() de reniec-search.ts, porque
+// names.bin se guarda ya normalizado y el buscador normaliza la consulta igual.
+const ACCENTS = { Á: 'A', À: 'A', Ä: 'A', Â: 'A', Ã: 'A', É: 'E', È: 'E', Ë: 'E', Ê: 'E', Í: 'I', Ì: 'I', Ï: 'I', Î: 'I', Ó: 'O', Ò: 'O', Ö: 'O', Ô: 'O', Õ: 'O', Ú: 'U', Ù: 'U', Ü: 'U', Û: 'U', Ñ: 'N', Ç: 'C' };
+function normSearch(input) {
+  const up = input.toUpperCase();
+  let out = '';
+  let pendingSpace = false;
+  for (let i = 0; i < up.length; i++) {
+    const ch = ACCENTS[up[i]] ?? up[i];
+    if (ch >= 'A' && ch <= 'Z') {
+      if (pendingSpace && out) out += ' ';
+      pendingSpace = false;
+      out += ch;
+    } else {
+      pendingSpace = true;
+    }
+  }
+  return out;
+}
+
+// Parte una fila en las 16 columnas, limpias. Las 5 últimas (SEXO, EST_CIVIL, DIG_RUC,
+// MADRE, PADRE) se cuentan desde la derecha: si la dirección trae "|" interno sobran
+// campos en el medio, y eso se vuelve a juntar como una sola dirección.
+function parseRow(rawLine) {
+  const a = rawLine.split('|');
+  const n = a.length;
+  let direccion;
+  let sexo, estCivil, digRuc, madre, padre;
+  if (n >= 15) {
+    direccion = a.slice(10, n - 5).join(' ');
+    sexo = a[n - 5]; estCivil = a[n - 4]; digRuc = a[n - 3]; madre = a[n - 2]; padre = a[n - 1];
+  } else {
+    direccion = a[10]; sexo = a[11]; estCivil = a[12]; digRuc = a[13]; madre = a[14]; padre = a[15];
+  }
+  return [a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], direccion, sexo, estCivil, digRuc, madre, padre].map(clean);
+}
+
 let dataOffset = 0;
+let namesBytes = 0;
 let blockCount = 0;
 let totalWritten = 0;
-let lines = [];
+let dataLines = [];
+let nameLines = [];
 let firstKey = 0;
 
 function flush() {
-  if (!lines.length) return;
-  const gz = zlib.gzipSync(Buffer.from(lines.join(''), 'utf8'), { level: 9 });
+  if (!dataLines.length) return;
+  const gz = zlib.gzipSync(Buffer.from(dataLines.join(''), 'utf8'), { level: 9 });
   fs.writeSync(dataFd, gz);
   indexBuf.writeDoubleLE(firstKey, blockCount * INDEX_ENTRY);
   indexBuf.writeDoubleLE(dataOffset, blockCount * INDEX_ENTRY + 8);
   indexBuf.writeUInt32LE(gz.length, blockCount * INDEX_ENTRY + 16);
   dataOffset += gz.length;
+  // Mismas filas, mismo orden, pero solo dni|nombre: el buscador recorre este archivo.
+  const ngz = zlib.gzipSync(Buffer.from(nameLines.join(''), 'utf8'), { level: 9 });
+  fs.writeSync(namesFd, ngz);
+  namesBytes += ngz.length;
   blockCount++;
-  lines = [];
+  dataLines = [];
+  nameLines = [];
 }
 
 for (let b = 0; b < 10; b++) {
@@ -145,21 +200,24 @@ for (let b = 0; b < 10; b++) {
     if (key === lastKey) continue; // DNIs repetidos: nos quedamos con el primero
     lastKey = key;
     const s = sb[r];
-    const f = buf.subarray(s, s + lb[r]).toString('utf8').replace(/\r$/, '').split('|');
-    const nombre = [f[1], f[2], f[3]].map(clean).filter(Boolean).join(' ');
-    if (!lines.length) firstKey = key;
-    lines.push(`${f[0]}|${nombre}\n`);
+    const out = parseRow(buf.subarray(s, s + lb[r]).toString('utf8').replace(/\r$/, ''));
+    const nombre = [out[1], out[2], out[3]].filter(Boolean).join(' ');
+    if (!dataLines.length) firstKey = key;
+    dataLines.push(`${out.join('|')}\n`);
+    // Guardado ya normalizado: el buscador recorre 37M filas y así no normaliza cada una.
+    nameLines.push(`${out[0]}|${normSearch(nombre)}\n`);
     totalWritten++;
-    if (lines.length === BLOCK_ROWS) flush();
+    if (dataLines.length === BLOCK_ROWS) flush();
   }
 
   log(`Dígito ${b}: ${n.toLocaleString('es')} filas → ${blockCount.toLocaleString('es')} bloques acumulados`);
 }
 flush();
 fs.closeSync(dataFd);
+fs.closeSync(namesFd);
 fs.writeFileSync(path.join(outDir, 'index.bin'), indexBuf.subarray(0, blockCount * INDEX_ENTRY));
 fs.writeFileSync(
   path.join(outDir, 'manifest.json'),
-  `${JSON.stringify({ version, records: totalWritten, blocks: blockCount, blockRows: BLOCK_ROWS, dataBytes: dataOffset, data: 'data.bin', index: 'index.bin', builtAt: new Date().toISOString() }, null, 2)}\n`,
+  `${JSON.stringify({ version, records: totalWritten, blocks: blockCount, blockRows: BLOCK_ROWS, dataBytes: dataOffset, namesBytes, fields: ['dni', 'ap_pat', 'ap_mat', 'nombres', 'fecha_nac', 'fch_inscripcion', 'fch_emision', 'fch_caducidad', 'ubigeo_nac', 'ubigeo_dir', 'direccion', 'sexo', 'est_civil', 'dig_ruc', 'madre', 'padre'], data: 'data.bin', index: 'index.bin', names: 'names.bin', namesNormalized: true, builtAt: new Date().toISOString() }, null, 2)}\n`,
 );
-log(`Listo: ${totalWritten.toLocaleString('es')} DNI en ${blockCount.toLocaleString('es')} bloques — data.bin ${(dataOffset / 1e6).toFixed(0)} MB, index.bin ${((blockCount * INDEX_ENTRY) / 1e3).toFixed(0)} KB`);
+log(`Listo: ${totalWritten.toLocaleString('es')} DNI en ${blockCount.toLocaleString('es')} bloques — data.bin ${(dataOffset / 1e6).toFixed(0)} MB, names.bin ${(namesBytes / 1e6).toFixed(0)} MB, index.bin ${((blockCount * INDEX_ENTRY) / 1e3).toFixed(0)} KB`);

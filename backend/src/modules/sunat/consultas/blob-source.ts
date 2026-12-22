@@ -1,12 +1,22 @@
 import { createHash, createHmac } from 'node:crypto';
-import { promises as fs } from 'node:fs';
+import { createReadStream, promises as fs } from 'node:fs';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 
 /** De dónde se leen los archivos del padrón: una carpeta local o un bucket de Cloud Storage. */
 export interface BlobSource {
   /** Lee un archivo completo, o solo el rango de bytes [start, end]. */
   read(name: string, range?: { start: number; end: number }): Promise<Buffer>;
+  /**
+   * Abre un archivo entero como stream, para recorrerlo sin cargarlo en memoria
+   * (p. ej. buscar por nombre en todo el padrón RENIEC). No todos los orígenes lo
+   * implementan.
+   */
+  openStream?(name: string): Promise<Readable>;
 }
+
+/** Un stream puede tardar más que una lectura por rango: no lo cortamos a los 15 s. */
+const STREAM_TIMEOUT_MS = 10 * 60_000;
 
 export class FileBlobSource implements BlobSource {
   constructor(private readonly dir: string) {}
@@ -22,6 +32,10 @@ export class FileBlobSource implements BlobSource {
     } finally {
       await handle.close();
     }
+  }
+
+  async openStream(name: string): Promise<Readable> {
+    return createReadStream(path.join(this.dir, name));
   }
 }
 
@@ -62,6 +76,17 @@ export class GcsBlobSource implements BlobSource {
     if (!res.ok) throw new Error(`Cloud Storage respondió HTTP ${res.status} al leer ${name}`);
     return Buffer.from(await res.arrayBuffer());
   }
+
+  async openStream(name: string): Promise<Readable> {
+    const object = encodeURIComponent(this.prefix ? `${this.prefix}/${name}` : name);
+    const res = await fetch(`https://storage.googleapis.com/storage/v1/b/${this.bucket}/o/${object}?alt=media`, {
+      headers: { authorization: `Bearer ${await this.accessToken()}` },
+      signal: AbortSignal.timeout(STREAM_TIMEOUT_MS),
+    });
+    if (res.status === 401) this.token = undefined;
+    if (!res.ok || !res.body) throw new Error(`Cloud Storage respondió HTTP ${res.status} al abrir ${name}`);
+    return Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]);
+  }
 }
 
 /**
@@ -87,6 +112,17 @@ export class R2BlobSource implements BlobSource {
     });
     if (!res.ok) throw new Error(`R2 respondió HTTP ${res.status} al leer ${name}`);
     return Buffer.from(await res.arrayBuffer());
+  }
+
+  async openStream(name: string): Promise<Readable> {
+    const key = this.prefix ? `${this.prefix}/${name}` : name;
+    const url = `https://${this.accountId}.r2.cloudflarestorage.com/${this.bucket}/${key}`;
+    const res = await fetch(url, {
+      headers: this.sign('GET', url),
+      signal: AbortSignal.timeout(STREAM_TIMEOUT_MS),
+    });
+    if (!res.ok || !res.body) throw new Error(`R2 respondió HTTP ${res.status} al abrir ${name}`);
+    return Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]);
   }
 
   private sign(method: string, url: string, range?: string): Record<string, string> {

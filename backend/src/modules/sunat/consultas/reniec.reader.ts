@@ -1,9 +1,14 @@
-import { gunzipSync } from 'node:zlib';
+import { StringDecoder } from 'node:string_decoder';
+import { createGunzip, gunzipSync } from 'node:zlib';
 import type { BlobSource } from './blob-source';
+import { MIN_SCORE, probeGroups, type ReniecMatch, scoreName, TopMatches, tokenizeName } from './reniec-search';
 
 export interface ReniecRecord {
   dni: string;
+  /** Apellidos y nombres juntos (apellido paterno, materno, nombres). */
   nombre: string;
+  /** Todas las columnas del padrón tal como se guardaron (campo 0 = DNI). Ver reniec-build.mjs. */
+  fields: string[];
 }
 
 interface Manifest {
@@ -12,6 +17,10 @@ interface Manifest {
   blocks: number;
   data: string;
   index: string;
+  /** Archivo liviano "dni|nombre" para la búsqueda por nombre. Ausente en índices viejos. */
+  names?: string;
+  /** Si los nombres en `names` ya están normalizados (el buscador no los re-normaliza). */
+  namesNormalized?: boolean;
 }
 
 interface Loaded {
@@ -114,7 +123,90 @@ export class ReniecReader {
     const at = text.startsWith(needle) ? 0 : text.indexOf(`\n${needle}`) + 1;
     if (at === 0 && !text.startsWith(needle)) return null;
     const end = text.indexOf('\n', at);
-    const [, nombre] = text.slice(at, end === -1 ? undefined : end).split('|');
-    return { dni, nombre };
+    const fields = text.slice(at, end === -1 ? undefined : end).split('|');
+    // El nombre son los campos 1-3 (apellido paterno, materno, nombres). En índices
+    // viejos solo hay "dni|nombre", así que slice(1,4) devuelve ese único campo.
+    const nombre = fields.slice(1, 4).filter(Boolean).join(' ');
+    return { dni, nombre, fields };
+  }
+
+  /**
+   * Recorre todos los nombres (streaming, sin cargar el padrón en memoria) y
+   * devuelve las mejores coincidencias difusas con `query`. Usa el archivo liviano
+   * "dni|nombre" (manifest.names) si existe; si no, recae en data.bin, que en los
+   * índices viejos ya es ese mismo formato.
+   */
+  async search(query: string, limit = 50): Promise<ReniecMatch[]> {
+    const queryTokens = tokenizeName(query);
+    if (!queryTokens.length) return [];
+    if (!this.source.openStream) throw new Error('El origen del padrón no permite streaming.');
+
+    const idx = await this.ready();
+    const nameFile = idx.manifest.names ?? idx.manifest.data;
+    const name = idx.dir ? `${idx.dir}/${nameFile}` : nameFile;
+    // names.bin ya viene normalizado (solo partir por espacios); data.bin de respaldo, no.
+    const preNormalized = idx.manifest.names ? idx.manifest.namesNormalized === true : false;
+
+    // Filtro barato: para llegar al umbral casi toda palabra buscada debe calzar, así que
+    // exigimos que el nombre contenga al menos una mitad de CADA palabra. Una errata de una
+    // letra no rompe ambas mitades, así que no se pierden esas coincidencias. Descartamos
+    // así la puntuación cara en casi todas las 37M filas.
+    const groups = preNormalized ? probeGroups(queryTokens) : [];
+
+    const stream = await this.source.openStream(name);
+    const gunzip = createGunzip();
+    const decoder = new StringDecoder('utf8');
+    const top = new TopMatches(limit);
+    let carry = '';
+
+    const consume = (line: string): void => {
+      const bar = line.indexOf('|');
+      if (bar < 0) return;
+      const rest = line.slice(bar + 1);
+      let nameTokens: string[];
+      let display: string;
+      if (preNormalized && rest.indexOf('|') < 0) {
+        // Camino normal: "dni|APELLIDOS NOMBRES" ya normalizado.
+        for (let g = 0; g < groups.length; g++) {
+          const probes = groups[g];
+          let hit = false;
+          for (let i = 0; i < probes.length; i++) if (rest.indexOf(probes[i]) >= 0) { hit = true; break; }
+          if (!hit) return; // a esta palabra no la calza ni de lejos: descartar la fila
+        }
+        display = rest;
+        nameTokens = rest ? rest.split(' ') : [];
+      } else {
+        // Respaldo (índice viejo o data.bin con 16 campos): tomar campos 1-3 y normalizar.
+        const nombre = rest.indexOf('|') < 0 ? rest : rest.split('|').slice(0, 3).join(' ');
+        display = nombre.replace(/\s+/g, ' ').trim();
+        nameTokens = tokenizeName(nombre);
+      }
+      const score = scoreName(queryTokens, nameTokens);
+      if (score >= MIN_SCORE) top.add({ dni: line.slice(0, bar), nombre: display, score });
+    };
+
+    await new Promise<void>((resolve, reject) => {
+      const fail = (e: unknown) => { stream.destroy(); reject(e instanceof Error ? e : new Error(String(e))); };
+      stream.on('error', fail);
+      gunzip.on('error', fail);
+      gunzip.on('data', (chunk: Buffer) => {
+        carry += decoder.write(chunk);
+        let from = 0;
+        let nl: number;
+        while ((nl = carry.indexOf('\n', from)) !== -1) {
+          consume(carry.slice(from, nl));
+          from = nl + 1;
+        }
+        carry = carry.slice(from);
+      });
+      gunzip.on('end', () => {
+        carry += decoder.end();
+        consume(carry);
+        resolve();
+      });
+      stream.pipe(gunzip);
+    });
+
+    return top.results();
   }
 }

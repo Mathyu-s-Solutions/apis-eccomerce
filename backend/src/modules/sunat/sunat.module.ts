@@ -11,6 +11,7 @@ import { ValidityService } from './consultas/validity.service';
 import { ExchangeRateService } from './consultas/exchange-rate.service';
 import { PadronService } from './consultas/padron.service';
 import { ReniecService } from './consultas/reniec.service';
+import { ReniecAdminController } from './consultas/reniec-admin.controller';
 import { DocumentsService } from './documents.service';
 import { FilesController } from './files.controller';
 import { PdfService } from './pdf/pdf.service';
@@ -22,7 +23,7 @@ import { GreApiClient } from './transport/gre-api';
 import { SunatRestClient } from './transport/sunat-rest';
 
 @Module({
-  controllers: [SunatController, CompaniesController, ConsultasController, CompanyQueriesController, FilesController, PortalController],
+  controllers: [SunatController, CompaniesController, ConsultasController, CompanyQueriesController, FilesController, PortalController, ReniecAdminController],
   providers: [
     SecretBox,
     CompaniesService,
