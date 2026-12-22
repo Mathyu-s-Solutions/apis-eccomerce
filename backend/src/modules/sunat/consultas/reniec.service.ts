@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { CONFIG_TOKEN, type AppConfig } from '../../../config/configuration';
 import { blobSourceFrom } from './blob-source';
 import { type ReniecRecord, ReniecReader } from './reniec.reader';
+import type { ReniecMatch } from './reniec-search';
 
 @Injectable()
 export class ReniecService {
@@ -29,6 +30,20 @@ export class ReniecService {
     } catch (e) {
       this.logger.error(`No se pudo leer el índice RENIEC: ${String(e)}`);
       return null;
+    }
+  }
+
+  /**
+   * Busca personas por nombre o apellido con tolerancia a erratas. Solo para el
+   * panel de admin: recorre todo el padrón, así que es una operación pesada.
+   */
+  async search(query: string, limit = 50): Promise<ReniecMatch[]> {
+    if (!this.reader) return [];
+    try {
+      return await this.reader.search(query, limit);
+    } catch (e) {
+      this.logger.error(`No se pudo buscar en el índice RENIEC: ${String(e)}`);
+      throw e;
     }
   }
 }

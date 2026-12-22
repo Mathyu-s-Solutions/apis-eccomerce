@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Activity, ArrowLeft, CreditCard, LayoutDashboard, MessageSquareText, Users } from 'lucide-react';
+import { Activity, ArrowLeft, CreditCard, IdCard, LayoutDashboard, MessageSquareText, Users } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 const NAV = [
@@ -11,6 +11,7 @@ const NAV = [
   { href: '/admin/payments', label: 'Pagos', icon: CreditCard },
   { href: '/admin/clients', label: 'Clientes', icon: Users },
   { href: '/admin/encuestas', label: 'Encuestas', icon: MessageSquareText },
+  { href: '/admin/reniec', label: 'Personas (DNI)', icon: IdCard },
 ];
 
 const item = 'flex items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition-colors';
