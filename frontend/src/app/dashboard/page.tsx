@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { ArrowRight, BookOpen, KeyRound } from 'lucide-react';
-import { getCurrentUser } from '@/lib/current-user';
+import { requireUser } from '@/lib/current-user';
 import { prisma } from '@/lib/db';
 import { BRANDS } from '@/lib/brands';
 import { currentPeriod } from '@/lib/period';
@@ -108,7 +108,7 @@ function ApiCard({ p, renewHref }: { p: AccountPlan; renewHref: string }) {
 }
 
 export default async function DashboardHome() {
-  const user = (await getCurrentUser())!;
+  const user = await requireUser();
   const [plans, pendingPayments] = await Promise.all([
     getAccountPlans(user.id),
     prisma.payment.count({ where: { userId: user.id, status: 'pending' } }),

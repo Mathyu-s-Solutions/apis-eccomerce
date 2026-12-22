@@ -4,7 +4,7 @@ import { NextResponse } from 'next/server';
 import { redirect } from 'next/navigation';
 import type { Prisma } from '@prisma/client';
 import { prisma } from './db';
-import { getCurrentUser, isAdminEmail, type CurrentUser } from './current-user';
+import { getCurrentUser, isAdminEmail, redirectToLogin, type CurrentUser } from './current-user';
 import { r2Configured, uploadProof } from './r2';
 import { currentPeriod } from './period';
 import { getClientDaily, REQUEST_LOG_DAYS, type DailyUsage } from './daily-usage';
@@ -52,7 +52,7 @@ export function isUniqueViolation(err: unknown): boolean {
  */
 export async function assertAdmin(): Promise<void> {
   const user = await getCurrentUser();
-  if (!user) redirect('/login');
+  if (!user) return redirectToLogin();
   if (!user.isAdmin) redirect('/dashboard');
 }
 
@@ -751,4 +751,44 @@ export async function getClientShalomPro(userId: string, now = new Date()): Prom
 /** Cuántas cuentas de Shalom Pro puede tener conectadas a la vez con su plan de Shalom vigente. */
 export function proAccountsLimit(subs: SubView[]): number {
   return proAccountsOfPlan(subs.find((s) => s.product === 'shalom' && s.active)?.plan);
+}
+
+// ---------- Encuestas de salida ----------
+
+export interface ExitSurveyRow {
+  id: string;
+  userId: string;
+  email: string;
+  name: string | null;
+  plans: string;
+  reason: string;
+  comment: string | null;
+  expiredAt: string;
+  createdAt: string;
+}
+
+/** Respuestas a la encuesta de salida (lib/exit-survey.ts), las más nuevas primero. */
+export async function listExitSurveys(): Promise<ExitSurveyRow[]> {
+  await assertAdmin();
+  const rows = await prisma.exitSurvey.findMany({
+    orderBy: { createdAt: 'desc' },
+    take: 200,
+    select: {
+      id: true,
+      userId: true,
+      plans: true,
+      reason: true,
+      comment: true,
+      expiredAt: true,
+      createdAt: true,
+      user: { select: { email: true, name: true } },
+    },
+  });
+  return rows.map(({ user, expiredAt, createdAt, ...r }) => ({
+    ...r,
+    email: user.email,
+    name: user.name,
+    expiredAt: expiredAt.toISOString(),
+    createdAt: createdAt.toISOString(),
+  }));
 }

@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import { Boxes } from 'lucide-react';
-import { getCurrentUser } from '@/lib/current-user';
+import { getCurrentUser, redirectToLogin } from '@/lib/current-user';
 import { pendingCount } from '@/lib/admin';
 import { HUB } from '@/lib/brands';
 import { NO_INDEX, siteIcons } from '@/lib/seo';
@@ -20,7 +20,7 @@ export const metadata: Metadata = {
 
 export default async function AdminLayout({ children }: { children: ReactNode }) {
   const user = await getCurrentUser();
-  if (!user) redirect('/login');
+  if (!user) return redirectToLogin();
   if (!user.isAdmin) redirect('/dashboard');
   const pending = await pendingCount();
 

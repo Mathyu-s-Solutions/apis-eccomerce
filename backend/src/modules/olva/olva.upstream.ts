@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
 import { CONFIG_TOKEN, type AppConfig } from '../../config/configuration';
 import { HttpClientService } from '../../common/http/http-client.service';
 import { UpstreamError } from '../../common/errors/upstream.error';
@@ -29,6 +29,7 @@ export interface OlvaStore {
 @Injectable()
 export class OlvaUpstream {
   private readonly UPSTREAM = 'olva';
+  private readonly logger = new Logger(OlvaUpstream.name);
 
   constructor(
     private readonly http: HttpClientService,
@@ -48,6 +49,11 @@ export class OlvaUpstream {
    * Tracking vía reports.olvaexpress.pe (apikey pública embebida en su front).
    * Forma real: { success, msg, data: { general, details: [...] } }; si la guía
    * no existe, 404 con { success: false, code: 404 } → `null`.
+   *
+   * Cuando la base de Olva se traba (18-dic-2026: "lock timeout" en su tabla de rastreo, también
+   * en su propia web) tarda ~30 s y responde `{ success: false, code: 0 }` con el SQL en `msg`.
+   * Eso es Olva, no la guía: 503 sin reenviar su `msg`, y un solo reintento para no tener al
+   * cliente esperando ~48 s ni pegarle tres veces a una base que ya está trabada.
    */
   async getTrackingInformation(
     tracking: string,
@@ -57,6 +63,7 @@ export class OlvaUpstream {
       `${this.config.olva.trackingBase}/webservice/rest/getTrackingInformation`,
       {
         upstream: this.UPSTREAM,
+        retries: 1,
         query: {
           tracking,
           emision: emision ?? '',
@@ -72,10 +79,21 @@ export class OlvaUpstream {
     );
     const body = typeof res.data === 'object' ? res.data : null;
     if (res.status === 404 || (body?.success === false && Number(body.code) === 404)) return null;
-    if (res.status >= 400 || !body) {
+    // 4xx (p. ej. una apikey vencida): problema de nuestra llamada, como antes.
+    if (res.status >= 400 && res.status < 500) {
       throw new UpstreamError(this.UPSTREAM, `Olva respondió ${res.status} al rastrear`, {
         detail: body ?? undefined,
       });
+    }
+    // 5xx, una respuesta que no es JSON o `success: false`: falla de Olva. Antes un `success: false`
+    // con HTTP 200 pasaba como rastreo válido (estado desconocido, sin eventos) y disparaba webhooks.
+    if (res.status >= 500 || !body || body.success === false) {
+      this.logger.warn(`Olva no pudo rastrear (HTTP ${res.status}): ${String(body?.msg ?? '').slice(0, 300)}`);
+      throw new UpstreamError(
+        this.UPSTREAM,
+        'Olva no pudo consultar el rastreo en este momento (falla en su sistema). Intenta de nuevo en unos minutos.',
+        { status: HttpStatus.SERVICE_UNAVAILABLE },
+      );
     }
     return body;
   }

@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button';
 import { Card, Input, Label, Alert } from '@/components/ui/primitives';
 import { firebaseAuth } from '@/lib/firebase';
 import { startNavigationProgress } from '@/components/site/navigation-progress';
+import { authPath } from '@/lib/safe-next';
 
 type Pending = 'google' | 'email' | 'reset' | 'resend';
 
@@ -69,7 +70,8 @@ function GoogleIcon() {
   );
 }
 
-export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
+/** `next`: la página a la que volver tras ingresar, ya validada por la página (safeNext). */
+export function AuthForm({ mode, next = null }: { mode: 'login' | 'register'; next?: string | null }) {
   const router = useRouter();
   const emailRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
@@ -104,7 +106,7 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new SessionError(data.message ?? 'Algo salió mal');
     startNavigationProgress();
-    router.push('/dashboard');
+    router.push(next ?? '/dashboard');
     router.refresh();
   }
 
@@ -275,9 +277,9 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
 
       <p className="mt-5 text-center text-sm text-[var(--muted)]">
         {isRegister ? (
-          <>¿Ya tienes cuenta? <Link href="/login" className="font-medium text-[var(--accent)]">Ingresa</Link></>
+          <>¿Ya tienes cuenta? <Link href={authPath(next)} className="font-medium text-[var(--accent)]">Ingresa</Link></>
         ) : (
-          <>¿No tienes cuenta? <Link href="/register" className="font-medium text-[var(--accent)]">Crea una</Link></>
+          <>¿No tienes cuenta? <Link href={authPath(next, '/register')} className="font-medium text-[var(--accent)]">Crea una</Link></>
         )}
       </p>
     </Card>

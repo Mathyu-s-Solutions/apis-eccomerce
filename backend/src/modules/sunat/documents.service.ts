@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma, type SunatCompany, type SunatDocument } from '../../../generated/prisma';
+import { noteDbWorkDue } from '../../prisma/deferred-writes';
 import { PrismaService } from '../../prisma/prisma.service';
 import { type Sender, CompaniesService } from './companies.service';
 import { DOCUMENT_CODES, DOCUMENT_NAMES } from './core/catalogs';
@@ -48,13 +49,22 @@ const RETRY_MINUTES = [2, 5, 15, 30, 60, 120, 120, 120, 120, 120, 120, 120, 120,
 /** Cuántas veces se le pregunta a SUNAT por un ticket antes de responder PENDIENTE. */
 const TICKET_POLLS = 4;
 const TICKET_POLL_MS = 1200;
+/** Una baja recién guardada que todavía no tiene ticket: otro pedido la está enviando a SUNAT. */
+const IN_FLIGHT_MS = 10 * 60_000;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function nextCheck(attempts: number): Date | null {
   const minutes = RETRY_MINUTES[attempts];
-  return minutes ? new Date(Date.now() + minutes * 60_000) : null;
+  const at = minutes ? new Date(Date.now() + minutes * 60_000) : null;
+  // El turno de la :30 no usa la base salvo que algo venza: así sabe de este reintento.
+  noteDbWorkDue(at);
+  return at;
 }
+
+/** Comprobantes (emitidos con la API) que anula un resumen o una baja. */
+const voidedIds = (batch: SunatDocument): string[] =>
+  ((batch.input as { afectados?: AffectedRef[] }).afectados ?? []).filter((a) => a.action === '3' && a.id).map((a) => a.id!);
 
 const pascal = (text: string) => text.charAt(0) + text.slice(1).toLowerCase();
 const normalizeTime = (time?: string | null) => (time ? (time.length === 5 ? `${time}:00` : time) : null);
@@ -374,7 +384,7 @@ export class DocumentsService {
     const [referenceDate] = [...dates];
 
     const today = limaNow().date;
-    const record = await this.createBatch(company, sender, 'RA', today, referenceDate, { motivo: dto.motivo, afectados: affected }, (id) =>
+    return this.sendOnce(company, sender, 'RA', today, referenceDate, { motivo: dto.motivo, afectados: affected }, (id) =>
       voidedXml({
         id,
         referenceDate,
@@ -383,7 +393,6 @@ export class DocumentsService {
         lines: affected.map((a) => ({ type: a.type, series: a.series, number: a.number, reason: dto.motivo })),
       }),
     );
-    return this.sendBatch({ ...record, company }, sender);
   }
 
   /** Resumen diario: informa, modifica o anula boletas (y sus notas) ya generadas con la API. */
@@ -408,10 +417,71 @@ export class DocumentsService {
     const [referenceDate] = [...dates];
 
     const today = limaNow().date;
-    const record = await this.createBatch(company, sender, 'RC', today, referenceDate, { afectados: affected }, (id) =>
+    return this.sendOnce(company, sender, 'RC', today, referenceDate, { afectados: affected }, (id) =>
       summaryXml({ id, referenceDate, issueDate: today, issuer: { ruc: company.ruc, razonSocial: company.razonSocial }, lines }),
     );
+  }
+
+  /**
+   * Guarda y envía un resumen o una baja, salvo que ya haya otra en curso que anule lo mismo: un doble clic o un
+   * reintento del cliente mandaría a SUNAT dos bajas del mismo comprobante, SUNAT aceptaría la primera y rechazaría la
+   * segunda ("ya fue informado"), y la API respondería RECHAZADO aunque el comprobante sí quedó anulado. Entonces se
+   * responde con la baja en curso (consultando su ticket).
+   */
+  private async sendOnce(
+    company: SunatCompany,
+    sender: Sender,
+    type: 'RC' | 'RA',
+    today: string,
+    referenceDate: string,
+    input: { afectados: AffectedRef[] } & Record<string, unknown>,
+    build: (id: string) => string,
+  ): Promise<SunatDocument> {
+    const running = await this.voidInProgress(company, sender.environment, input.afectados);
+    if (running) return this.refresh({ ...running, company });
+    const record = await this.createBatch(company, sender, type, today, referenceDate, input, build);
+    // Dos pedidos a la vez: va a SUNAT el que se guardó primero; el otro no llegó a enviarse y se descarta.
+    let first: SunatDocument | null;
+    try {
+      first = await this.voidInProgress(company, sender.environment, input.afectados, record);
+    } catch (e) {
+      await this.prisma.sunatDocument.delete({ where: { id: record.id } });
+      throw e;
+    }
+    if (first) {
+      await this.prisma.sunatDocument.delete({ where: { id: record.id } });
+      return this.refresh({ ...first, company });
+    }
     return this.sendBatch({ ...record, company }, sender);
+  }
+
+  /**
+   * La baja o el resumen que ya anula estos comprobantes: uno PENDIENTE que SUNAT sigue procesando, o uno que otro pedido
+   * acaba de guardar y está enviando. Si anula todo lo pedido, esa es la respuesta; si solo una parte, es un error del
+   * cliente. Con `mine` (la baja recién guardada) cuentan solo las que se guardaron antes que ella, también si ya
+   * terminaron aceptadas mientras tanto: de dos pedidos a la vez, siempre gana el primero.
+   */
+  private async voidInProgress(company: SunatCompany, environment: string, affected: AffectedRef[], mine?: SunatDocument): Promise<SunatDocument | null> {
+    const ids = affected.filter((a) => a.action === '3' && a.id).map((a) => a.id!);
+    if (!ids.length) return null;
+    const recent = new Date(Date.now() - IN_FLIGHT_MS);
+    const live: Prisma.SunatDocumentWhereInput = { status: 'PENDIENTE', OR: [{ nextCheckAt: { not: null } }, { createdAt: { gte: recent } }] };
+    const candidates = await this.prisma.sunatDocument.findMany({
+      where: {
+        companyId: company.id,
+        environment,
+        type: { in: ['RC', 'RA'] },
+        ...(mine ? { id: { not: mine.id }, OR: [live, { status: 'ACEPTADO', createdAt: { gte: recent } }] } : live),
+      },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    const before = (b: SunatDocument) => !mine || b.createdAt < mine.createdAt || (b.createdAt.getTime() === mine.createdAt.getTime() && b.id < mine.id);
+    const running = candidates.find((b) => before(b) && voidedIds(b).some((id) => ids.includes(id)));
+    if (!running) return null;
+    const covered = voidedIds(running);
+    if (affected.every((a) => a.action === '3' && a.id && covered.includes(a.id))) return running;
+    const busy = affected.find((a) => a.id && covered.includes(a.id))!;
+    throw new ConflictException(`${busy.series}-${busy.number} ya tiene una baja en curso (${running.series}-${running.number}): consulta su estado con POST /sunat/status antes de pedir otra.`);
   }
 
   /** Vuelve a calcular un comprobante desde el pedido guardado (para el resumen o el PDF). */
@@ -485,7 +555,12 @@ export class DocumentsService {
         throw e;
       }
       if (status.statusCode === '98') continue; // en proceso
-      if (!status.content) return this.finishBatch(doc, 'RECHAZADO', { code: status.statusCode, message: 'SUNAT no devolvió la constancia del envío.' });
+      if (!status.content) {
+        // 99 = SUNAT lo procesó con errores. Con cualquier otro estado, sin constancia no se sabe qué decidió:
+        // se le vuelve a preguntar más tarde en vez de darlo por rechazado (puede haberlo aceptado).
+        if (status.statusCode === '99') return this.finishBatch(doc, 'RECHAZADO', { code: status.statusCode, message: 'SUNAT no devolvió la constancia del envío.' });
+        break;
+      }
       let cdr: Cdr;
       try {
         cdr = parseCdrZip(status.content);

@@ -1,4 +1,4 @@
-import { getCurrentUser } from '@/lib/current-user';
+import { requireUser } from '@/lib/current-user';
 import { BUNDLES, PLANS, PRODUCT_NAME, PRODUCTS, bundleListPrice, isProduct, purchaseOf } from '@/lib/plans';
 import { getAccountPlans } from '@/lib/subscriptions';
 import { upgradeQuote } from '@/lib/upgrade';
@@ -45,7 +45,7 @@ export default async function BillingPage({
 }: {
   searchParams: Promise<{ product?: string; plan?: string; bundle?: string }>;
 }) {
-  const user = (await getCurrentUser())!;
+  const user = await requireUser();
   const { product, plan, bundle } = await searchParams;
   const now = new Date();
   const accountPlans = await getAccountPlans(user.id, now);

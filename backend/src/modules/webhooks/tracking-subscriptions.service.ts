@@ -1,6 +1,7 @@
 import { ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import type { TrackingSubscription } from '../../../generated/prisma';
 import { PrismaService } from '../../prisma/prisma.service';
+import { DeferredWrites } from '../../prisma/deferred-writes';
 import { API_KEY_STORE, type ApiKeyRecord, type ApiKeyStore } from '../../auth/api-key.store';
 import { quotaScope } from '../../auth/plan-quota';
 import { ShipmentStatus, type TrackingResult } from '../../common/courier/tracking.model';
@@ -27,6 +28,15 @@ const FINAL = new Set<ShipmentStatus>([ShipmentStatus.DELIVERED, ShipmentStatus.
 /** Se deja de vigilar una guía después de 60 días o 20 errores seguidos. */
 const MAX_AGE_MS = 60 * 24 * 60 * MIN;
 const MAX_FAILURES = 20;
+/** La memoria de guías (planAhead) vale hasta el tick de la :00 siguiente, con margen. */
+const PLAN_FRESH_MS = 65 * MIN;
+/**
+ * Una suscripción que se acaba de crear o leer de la base vale en memoria este tiempo para
+ * repetirla sin ir a la base: hay clientes que vuelven a suscribir las mismas guías cada 5 min
+ * (21-dic), y cada vez se leía y escribía la fila, con lo que Neon no se apagaba.
+ */
+const SUBSCRIBED_MEMORY_MS = 120 * MIN;
+const MAX_SUBSCRIBED = 10_000;
 /** Guías vigiladas a la vez por cuenta y API. */
 export const MAX_ACTIVE = { free: 5, paid: 1000 };
 
@@ -36,6 +46,10 @@ const NOT_FOUND: Record<Courier, string> = {
 };
 
 /** Estado + último evento: si cambia, hay aviso. */
+function subscribedKey(userId: string, courier: Courier, orderNumber: string): string {
+  return `${userId}|${courier}|${orderNumber}`;
+}
+
 export function fingerprint(t: TrackingResult): string {
   const last = t.events.at(-1);
   return [t.status, t.events.length, last?.at ?? '', last?.rawStatus ?? ''].join('|');
@@ -67,6 +81,20 @@ function view(s: TrackingSubscription) {
 @Injectable()
 export class TrackingSubscriptionsService {
   private readonly logger = new Logger(TrackingSubscriptionsService.name);
+  /**
+   * Las guías que el último tick de la :00 dejó en memoria (ver planAhead), con cuándo toca
+   * revisarlas: el de la :30 las rastrea desde aquí sin la base, y el de la :00 antes de
+   * despertarla.
+   */
+  private remembered = new Map<string, { sub: TrackingSubscription; next: number }>();
+  /** Revisiones desde la memoria sin cambios: su fecha se escribe con lo demás que espera (DeferredWrites). */
+  private readonly checkedInMemory = new Map<string, { lastCheckedAt: Date; nextCheckAt: Date }>();
+  /** Cambios vistos desde la memoria que esperan a la base (checkRemembered con `defer`). */
+  private toApply: Array<{ s: TrackingSubscription; tracking: TrackingResult; now: Date }> = [];
+  /** Cuándo armó la memoria el tick de esta instancia (0: nunca). */
+  private planAt = 0;
+  /** Lo último que escribió o leyó esta instancia de cada guía suscrita (ver repeatFromMemory). */
+  private readonly subscribed = new Map<string, { sub: TrackingSubscription; at: number }>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -75,7 +103,12 @@ export class TrackingSubscriptionsService {
     private readonly webhooks: WebhooksService,
     @Optional() @Inject(API_KEY_STORE) private readonly keys?: ApiKeyStore,
     @Optional() private readonly secrets?: SecretBox,
-  ) {}
+    @Optional() deferred?: DeferredWrites,
+  ) {
+    if (prisma.enabled) {
+      deferred?.register({ name: 'revisiones de guías', pending: () => this.checkedInMemory.size, flush: () => this.writeChecked() });
+    }
+  }
 
   /** Webhooks y suscripciones son de una cuenta del portal. */
   static ownerOf(record: ApiKeyRecord): string {
@@ -107,6 +140,9 @@ export class TrackingSubscriptionsService {
       tracking = await this.olva.track(guide);
       if (!tracking) throw new NotFoundException(NOT_FOUND.olva);
     }
+
+    const repeated = this.repeatFromMemory(userId, courier, guide, tracking, upstreamRef);
+    if (repeated) return repeated;
 
     const existing = await this.prisma.trackingSubscription.findUnique({
       where: { userId_product_orderNumber: { userId, product: courier, orderNumber: guide.orderNumber } },
@@ -149,8 +185,60 @@ export class TrackingSubscriptionsService {
       create: { userId, product: courier, orderNumber: guide.orderNumber, ...data },
       update: { ...data, createdAt: existing?.active ? undefined : now },
     });
+    this.remember(sub);
+    this.rememberSubscribed(sub);
     const { raw: _raw, ...current } = tracking;
     return { subscription: view(sub), tracking: current, ...(active ? {} : { message: 'La guía ya terminó: no hay cambios que vigilar.' }) };
+  }
+
+  /**
+   * Volver a suscribir una guía que esta instancia ya tiene suscrita, sin cambios (mismo estado,
+   * misma clave, sin fallos): se responde lo mismo que respondería la base y solo la fecha de la
+   * revisión queda para escribir con lo demás que espera (DeferredWrites). Cualquier diferencia,
+   * o pasado SUBSCRIBED_MEMORY_MS desde que se leyó la fila, va a la base como siempre.
+   */
+  private repeatFromMemory(userId: string, courier: Courier, guide: { orderNumber: string; orderCode?: string }, tracking: TrackingResult, upstreamRef: string | null) {
+    const key = subscribedKey(userId, courier, guide.orderNumber);
+    const hit = this.subscribed.get(key);
+    if (!hit) return null;
+    if (Date.now() - hit.at >= SUBSCRIBED_MEMORY_MS) {
+      this.subscribed.delete(key);
+      return null;
+    }
+    const s = hit.sub;
+    if (!s.active || s.failures || FINAL.has(tracking.status) || s.status !== tracking.status || s.fingerprint !== fingerprint(tracking)) return null;
+    if (s.upstreamRef !== upstreamRef) return null;
+    // La clave guardada tiene que quedar igual que si se escribiera de nuevo.
+    const sameCode =
+      courier === 'olva'
+        ? (guide.orderCode ?? null) === s.orderCode
+        : guide.orderCode
+          ? !!this.secrets?.available && this.shalomCode(s) === guide.orderCode
+          : s.orderCode === null;
+    if (!sameCode) return null;
+
+    const now = new Date();
+    const sub: TrackingSubscription = { ...s, lastCheckedAt: now, nextCheckAt: nextCheck(tracking.status, now) };
+    hit.sub = sub;
+    this.checkedInMemory.set(sub.id, { lastCheckedAt: now, nextCheckAt: sub.nextCheckAt });
+    const planned = this.remembered.get(sub.id);
+    if (planned) {
+      planned.sub = sub;
+      planned.next = sub.nextCheckAt.getTime();
+    }
+    const { raw: _raw, ...current } = tracking;
+    return { subscription: view(sub), tracking: current };
+  }
+
+  private rememberSubscribed(sub: TrackingSubscription): void {
+    const key = subscribedKey(sub.userId, sub.product as Courier, sub.orderNumber);
+    this.subscribed.delete(key);
+    if (this.subscribed.size >= MAX_SUBSCRIBED) this.subscribed.delete(this.subscribed.keys().next().value!);
+    this.subscribed.set(key, { sub, at: Date.now() });
+  }
+
+  private forgetSubscribed(id: string): void {
+    for (const [key, { sub }] of this.subscribed) if (sub.id === id) this.subscribed.delete(key);
   }
 
   async list(record: ApiKeyRecord, courier: Courier, includeInactive: boolean) {
@@ -169,7 +257,11 @@ export class TrackingSubscriptionsService {
       where: { userId, product: courier, orderNumber, active: true },
       data: { active: false },
     });
+    this.subscribed.delete(subscribedKey(userId, courier, orderNumber));
     if (!count) throw new NotFoundException('No estás vigilando esa guía.');
+    for (const [id, { sub }] of this.remembered) {
+      if (sub.userId === userId && sub.product === courier && sub.orderNumber === orderNumber) this.forget(id);
+    }
     return { orderNumber, active: false };
   }
 
@@ -198,15 +290,16 @@ export class TrackingSubscriptionsService {
 
   /**
    * Revisa las guías que tocan (reservadas con SKIP LOCKED) y encola un aviso
-   * por cada cambio. Lo llama el worker.
+   * por cada cambio. Lo llama el worker. Con `dueBy` revisa también las que vencen hasta
+   * esa hora (el tick de la :00 adelanta las que tocarían a la :30, que no usa la base).
    */
-  async pollDue(limit = 100, concurrency = 5, now = new Date()): Promise<{ checked: number; changed: number; errors: number }> {
+  async pollDue(limit = 100, concurrency = 5, now = new Date(), dueBy = now): Promise<{ checked: number; changed: number; errors: number }> {
     // Las fechas las escribe la app: se comparan con su reloj, no con el de Postgres.
     const due = await this.prisma.$queryRaw<Array<{ id: string }>>`
       UPDATE "tracking_subscriptions" SET "next_check_at" = ${new Date(now.getTime() + 10 * 60_000)}
        WHERE "id" IN (
          SELECT "id" FROM "tracking_subscriptions"
-          WHERE "active" AND "next_check_at" <= ${now}
+          WHERE "active" AND "next_check_at" <= ${dueBy}
           ORDER BY "next_check_at" LIMIT ${limit}
           FOR UPDATE SKIP LOCKED)
       RETURNING "id"`;
@@ -239,6 +332,8 @@ export class TrackingSubscriptionsService {
         return 'error';
       }
       const failures = s.failures + 1;
+      this.checkedInMemory.delete(id);
+      this.forgetSubscribed(id);
       await this.prisma.trackingSubscription.update({
         where: { id },
         data: {
@@ -252,20 +347,167 @@ export class TrackingSubscriptionsService {
       return 'error';
     }
 
+    return this.apply(s, tracking, now);
+  }
+
+  /**
+   * Con la base despierta (al final del tick de la :00): deja en memoria las guías que vencen
+   * hasta `horizon` (el tick de la :00 siguiente y lo que este adelante), para que el de la :30
+   * las rastree sin la base y el de la :00 las rastree antes de despertarla. Devuelve cuándo vence
+   * la próxima de las demás.
+   */
+  async planAhead(horizon: Date): Promise<Date | null> {
+    const [soon, later] = await Promise.all([
+      this.prisma.trackingSubscription.findMany({ where: { active: true, nextCheckAt: { lte: horizon } }, orderBy: { nextCheckAt: 'asc' }, take: 500 }),
+      this.prisma.trackingSubscription.aggregate({ where: { active: true, nextCheckAt: { gt: horizon } }, _min: { nextCheckAt: true } }),
+    ]);
+    this.remembered = new Map(soon.map((sub) => [sub.id, { sub, next: sub.nextCheckAt.getTime() }]));
+    this.planAt = Date.now();
+    return later._min.nextCheckAt;
+  }
+
+  /**
+   * Rastrea desde la memoria las guías que vencen hasta `dueBy`, sin leer la base. Las que no
+   * cambiaron quedan en memoria con su próxima revisión, y su fecha se escribe después con lo
+   * demás que espera (DeferredWrites). La que cambió (o cumplió 60 días) se guarda y avisa:
+   * al toque, o con `defer` (tick de la :00, que rastrea antes de despertar la base) cuando se
+   * llame a settleRemembered. La que falla sale de la memoria: la revisa el próximo pollDue,
+   * que cuenta los fallos.
+   */
+  async checkRemembered(
+    dueBy: Date,
+    opts: { defer?: boolean; concurrency?: number; now?: Date } = {},
+  ): Promise<{ checked: number; changed: number; errors: number }> {
+    const now = opts.now ?? new Date();
+    if (!this.planned) return { checked: 0, changed: 0, errors: 0 };
+    const due = [...this.remembered.values()].filter((e) => e.next <= dueBy.getTime());
+    const stats = { checked: 0, changed: 0, errors: 0 };
+    let i = 0;
+    const lane = async () => {
+      while (i < due.length) {
+        const entry = due[i++];
+        const s = entry.sub;
+        try {
+          const tracking = await this.current(s);
+          if (!tracking) throw new Error('El courier ya no encuentra la guía.');
+          stats.checked++;
+          const expired = now.getTime() - s.createdAt.getTime() > MAX_AGE_MS;
+          if (fingerprint(tracking) !== s.fingerprint || expired) {
+            if (opts.defer) {
+              this.toApply.push({ s, tracking, now });
+              if (fingerprint(tracking) !== s.fingerprint) stats.changed++;
+            } else if ((await this.applyFresh(s.id, tracking, now)) === 'changed') stats.changed++;
+            continue;
+          }
+          const nextCheckAt = nextCheck(tracking.status, now);
+          entry.sub = { ...s, lastCheckedAt: now, nextCheckAt };
+          entry.next = nextCheckAt.getTime();
+          this.checkedInMemory.set(s.id, { lastCheckedAt: now, nextCheckAt });
+        } catch (err) {
+          stats.errors++;
+          this.forget(s.id, { keepWrite: true });
+          this.logger.warn(`Guía ${s.product} ${s.id} (desde la memoria): ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(opts.concurrency ?? 5, due.length) }, lane));
+    return stats;
+  }
+
+  /** Con la base despierta: guarda (y avisa) lo que checkRemembered con `defer` vio cambiar. */
+  async settleRemembered(): Promise<{ changed: number; errors: number }> {
+    const pending = this.toApply;
+    this.toApply = [];
+    const stats = { changed: 0, errors: 0 };
+    for (const { s, tracking, now } of pending) {
+      try {
+        if ((await this.applyFresh(s.id, tracking, now)) === 'changed') stats.changed++;
+      } catch (err) {
+        // Sigue vencida en la base: la revisa el pollDue que viene.
+        stats.errors++;
+        this.forget(s.id);
+        this.logger.warn(`Guía ${s.product} ${s.id}: no se guardó el cambio: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    return stats;
+  }
+
+  /**
+   * Si la memoria es del último tick de la :00 y lo armó esta instancia. Si el tick lo corrió la
+   * otra (Cloud Run levanta hasta 2), lo que hay aquí puede estar viejo: comparar con eso daría
+   * avisos repetidos, así que se trabaja con la base.
+   */
+  get planned(): boolean {
+    return this.planAt > 0 && Date.now() - this.planAt < PLAN_FRESH_MS;
+  }
+
+  /**
+   * Guarda lo que se vio desde la memoria comparándolo con la fila de ahora, como check(): si la
+   * dejaron de vigilar (desde el portal o la otra instancia) no se reactiva, y si otro ya guardó
+   * ese mismo estado no se avisa dos veces.
+   */
+  private async applyFresh(id: string, tracking: TrackingResult, now: Date): Promise<'changed' | 'same' | 'gone'> {
+    const row = await this.prisma.trackingSubscription.findUnique({ where: { id } });
+    if (!row?.active) {
+      this.forget(id);
+      return 'gone';
+    }
+    return this.apply(row, tracking, now);
+  }
+
+  /** Lo que la base dice ahora de una guía: así la memoria no la rastrea con datos viejos. */
+  private remember(sub: TrackingSubscription): void {
+    this.checkedInMemory.delete(sub.id);
+    if (sub.active) this.remembered.set(sub.id, { sub, next: sub.nextCheckAt.getTime() });
+    else this.remembered.delete(sub.id);
+  }
+
+  private forget(id: string, opts: { keepWrite?: boolean } = {}): void {
+    this.remembered.delete(id);
+    this.forgetSubscribed(id);
+    if (!opts.keepWrite) this.checkedInMemory.delete(id);
+  }
+
+  /** Escribe las fechas de las revisiones sin cambios. Nunca pisa una revisión más nueva. */
+  private async writeChecked(): Promise<void> {
+    const rows = [...this.checkedInMemory];
+    this.checkedInMemory.clear();
+    try {
+      await this.prisma.$transaction(
+        rows.map(([id, d]) =>
+          this.prisma.trackingSubscription.updateMany({
+            where: { id, active: true, OR: [{ lastCheckedAt: null }, { lastCheckedAt: { lt: d.lastCheckedAt } }] },
+            data: d,
+          }),
+        ),
+      );
+    } catch (err) {
+      for (const [id, d] of rows) if (!this.checkedInMemory.has(id)) this.checkedInMemory.set(id, d);
+      throw err;
+    }
+  }
+
+  private async apply(s: TrackingSubscription, tracking: TrackingResult, now: Date): Promise<'changed' | 'same'> {
     const fp = fingerprint(tracking);
     const changed = fp !== s.fingerprint;
     const expired = now.getTime() - s.createdAt.getTime() > MAX_AGE_MS;
-    await this.prisma.trackingSubscription.update({
-      where: { id },
-      data: {
-        status: tracking.status,
-        fingerprint: fp,
-        failures: 0,
-        active: !FINAL.has(tracking.status) && !expired,
-        lastCheckedAt: now,
-        nextCheckAt: nextCheck(tracking.status, now),
-      },
-    });
+    const data = {
+      status: tracking.status,
+      fingerprint: fp,
+      failures: 0,
+      active: !FINAL.has(tracking.status) && !expired,
+      lastCheckedAt: now,
+      nextCheckAt: nextCheck(tracking.status, now),
+    };
+    this.checkedInMemory.delete(s.id);
+    await this.prisma.trackingSubscription.update({ where: { id: s.id }, data });
+    if (this.remembered.has(s.id)) this.remember({ ...s, ...data });
+    // Lo recién escrito es lo que vale para repetir la suscripción desde la memoria.
+    const key = subscribedKey(s.userId, s.product as Courier, s.orderNumber);
+    if (this.subscribed.get(key)?.sub.id === s.id) {
+      if (data.active) this.subscribed.set(key, { sub: { ...s, ...data }, at: Date.now() });
+      else this.subscribed.delete(key);
+    }
     if (changed) {
       await this.webhooks.enqueue(s.userId, 'tracking.updated', eventData(s.product as Courier, tracking, s.status), s.id);
     }

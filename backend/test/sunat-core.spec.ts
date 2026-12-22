@@ -16,7 +16,7 @@ import { SunatInputError } from '../src/modules/sunat/errors';
 import { certificateBody, certificateInfo, parseCertificate } from '../src/modules/sunat/signing/certificate';
 import { testCertificate } from '../src/modules/sunat/signing/test-certificate';
 import { signXml } from '../src/modules/sunat/signing/xml-signer';
-import { BETA_SOL, BillServiceClient, SunatFault, SunatUnavailable } from '../src/modules/sunat/transport/bill-service';
+import { BETA_SOL, BillServiceClient, SunatFault, SunatUnavailable, ticketStatusCode } from '../src/modules/sunat/transport/bill-service';
 import { parseCdrXml } from '../src/modules/sunat/transport/cdr';
 import { unzipXml, zipFile } from '../src/modules/sunat/transport/zip';
 import { buildSaleDocument } from '../src/modules/sunat/ubl/compute';
@@ -398,6 +398,17 @@ describe('transporte', () => {
     expect(await retried.api.sendSummary('beta', sol, 'x.zip', Buffer.from('z'))).toBe('123');
     expect(retried.calls).toHaveLength(3);
     await expect(client([html, html, html, html]).api.sendSummary('beta', sol, 'x.zip', Buffer.from('z'))).rejects.toBeInstanceOf(SunatUnavailable);
+  });
+
+  it('getStatus: "0098" de producción es un ticket en proceso, igual que "98"', async () => {
+    const status = (code: string) => ({ status: 200, body: soap(`<br:getStatusResponse xmlns:br="http://service.sunat.gob.pe"><status><statusCode>${code}</statusCode></status></br:getStatusResponse>`) });
+    const { api } = client([status('0098'), status('98'), status('0099'), status('0')]);
+    expect(await api.getStatus('produccion', sol, '202622922342917')).toEqual({ statusCode: '98', content: undefined });
+    expect((await api.getStatus('produccion', sol, '1')).statusCode).toBe('98');
+    expect((await api.getStatus('produccion', sol, '2')).statusCode).toBe('99');
+    expect((await api.getStatus('produccion', sol, '3')).statusCode).toBe('0');
+    expect(ticketStatusCode(' 0000 ')).toBe('0');
+    expect(ticketStatusCode('')).toBe('');
   });
 });
 

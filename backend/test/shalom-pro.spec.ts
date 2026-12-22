@@ -1,5 +1,5 @@
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { SecretBox } from '../src/common/crypto/secret-box';
 import { UpstreamError } from '../src/common/errors/upstream.error';
 import type { ApiKeyRecord } from '../src/auth/api-key.store';
@@ -675,6 +675,30 @@ describe('ShalomProService', () => {
     await pro.service.connect('user-1', { email: 'n1@b.pe', password: 'x' }, 'tienda-1', limit);
   });
 
+  it('la lista de cuentas se lee de la base una vez y se renueva al conectar o desconectar', async () => {
+    const pro = fakePro();
+    const limit = PRO_ACCOUNTS_LIMIT.plataforma;
+    await pro.service.connect('user-1', { email: 'a@b.pe', password: 'x' }, 'tienda-a', limit);
+    const prisma = (pro.service as any).prisma;
+    let reads = 0;
+    const findMany = prisma.shalomProAccount.findMany;
+    prisma.shalomProAccount.findMany = (args: any) => (reads++, findMany(args));
+
+    // Un cliente que la pide antes de cada guía, cada pocos minutos: una sola lectura.
+    for (let i = 0; i < 5; i++) expect((await pro.service.accounts('user-1')).map((a) => a.account)).toEqual(['tienda-a']);
+    expect(reads).toBe(1);
+
+    await pro.service.connect('user-1', { email: 'b@b.pe', password: 'y' }, 'tienda-b', limit);
+    reads = 0;
+    expect((await pro.service.accounts('user-1')).map((a) => a.account)).toEqual(['tienda-a', 'tienda-b']);
+    await pro.service.disconnect('user-1', 'tienda-a');
+    expect((await pro.service.accounts('user-1')).map((a) => a.account)).toEqual(['tienda-b']);
+    expect(reads).toBe(2);
+    // Lo que recibe el cliente es una copia: cambiarla no toca la lista guardada.
+    (await pro.service.accounts('user-1'))[0].account = 'otra';
+    expect((await pro.service.accounts('user-1'))[0].account).toBe('tienda-b');
+  });
+
   it('con varias cuentas crea cada guía con la que se indica y pide sus PDFs con la misma', async () => {
     const pro = fakePro();
     const limit = PRO_ACCOUNTS_LIMIT.empresarial;
@@ -766,6 +790,30 @@ describe('rastreo con la cuenta de Shalom Pro que creó la guía', () => {
     expect(await pro.service.trackOwn('user-1', { oseId: '999001' })).toMatchObject({ kind: 'found' });
     expect(pro.paths().filter(isList)).toHaveLength(1);
     expect(pro.logins()).toBe(1); // solo el de conectar
+  });
+
+  it('vencida, la lista leída de la base sigue sirviendo fuera del tick y se relee con la base despierta', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-12-21T02:10:00Z'));
+      const pro = fakePro({ lists: { transit: [{ serviceOrderIdEmpresarial: 999001, guideNumber: '87654321', status: 'en_transito' }] } });
+      await pro.service.connect('user-1', { email: 'ventas@tienda.pe', password: 'secreta' });
+      await pro.service.createShipment('user-1', shipment());
+      expect(await pro.service.trackOwn('user-1', { orderNumber: '87654321' })).toMatchObject({ kind: 'found' });
+      // Si se releyera la base, la guía ya no sería suya.
+      pro.shipments.clear();
+      // 40 min después (la lista venció a los 30) y fuera de la ventana del tick: no lee la base.
+      vi.setSystemTime(new Date('2026-12-21T02:50:00Z'));
+      expect(await pro.service.trackOwn('user-1', { orderNumber: '87654321' })).toMatchObject({ kind: 'found' });
+      // En punto el tick todavía rastrea sin la base: tampoco la lee.
+      vi.setSystemTime(new Date('2026-12-21T03:00:30Z'));
+      expect(await pro.service.trackOwn('user-1', { orderNumber: '87654321' })).toMatchObject({ kind: 'found' });
+      // En la ventana del tick (de la :02 a la :07) la base está despierta: se relee.
+      vi.setSystemTime(new Date('2026-12-21T03:03:00Z'));
+      expect(await pro.service.trackOwn('user-1', { orderNumber: '87654321' })).toMatchObject({ kind: 'not-own' });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('pendiente (sin dejar en la agencia) y entregada', async () => {

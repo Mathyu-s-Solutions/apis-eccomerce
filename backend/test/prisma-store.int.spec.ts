@@ -123,13 +123,31 @@ describe.skipIf(!url)('PrismaApiKeyStore (Postgres)', () => {
       const s = new PrismaApiKeyStore(prisma);
       const key = (await s.findByKey(raw))!;
       for (let i = 0; i < FREE_MONTHLY_LIMIT.sunat; i++) await s.consume(key, 1, 'sunat');
-      await expect(s.consume(key, 1, 'sunat')).rejects.toBeInstanceOf(QuotaExceededError);
-      expect(await usedInDb(uid, 'sunat')).toBe(FREE_MONTHLY_LIMIT.sunat);
       // El admin le activa un plan; la key en memoria sigue diciendo "gratis".
       await prisma.subscription.create({ data: { userId: uid, product: 'sunat', plan: 'basico', monthlyLimit: 1000 } });
       expect(await s.consume(key, 1, 'sunat')).toMatchObject({ plan: 'basico', limit: 1000, used: FREE_MONTHLY_LIMIT.sunat + 1 });
       // Y la key en memoria ya trae el plan nuevo.
       expect((await s.findByKey(raw))!.plans.sunat).toMatchObject({ plan: 'basico' });
+    });
+
+    it('sin cuota, los reintentos son 429 sin ir a la base hasta el tick; ahí se ve el plan nuevo', async () => {
+      const { userId: uid, raw } = await client('retry');
+      const s = new PrismaApiKeyStore(prisma);
+      s.now = () => Date.parse('2026-12-01T10:07:00Z');
+      const key = (await s.findByKey(raw))!;
+      for (let i = 0; i < FREE_MONTHLY_LIMIT.sunat; i++) await s.consume(key, 1, 'sunat');
+      await expect(s.consume(key, 1, 'sunat')).rejects.toBeInstanceOf(QuotaExceededError);
+      expect(await usedInDb(uid, 'sunat')).toBe(FREE_MONTHLY_LIMIT.sunat);
+      // El admin le activa un plan. Fuera del tick sigue el 429 de antes, sin preguntarle a la base.
+      await prisma.subscription.create({ data: { userId: uid, product: 'sunat', plan: 'basico', monthlyLimit: 1000 } });
+      s.now = () => Date.parse('2026-12-01T10:12:00Z');
+      await expect(s.consume(key, 1, 'sunat')).rejects.toBeInstanceOf(QuotaExceededError);
+      // A la :05 el tick ya terminó con la base: tampoco se le pregunta.
+      s.now = () => Date.parse('2026-12-01T11:05:00Z');
+      await expect(s.consume(key, 1, 'sunat')).rejects.toBeInstanceOf(QuotaExceededError);
+      // El tick relee las keys con la base despierta: el siguiente request ya trae el plan nuevo.
+      await s.refresh();
+      expect(await s.consume((await s.findByKey(raw))!, 1, 'sunat')).toMatchObject({ plan: 'basico', limit: 1000, used: FREE_MONTHLY_LIMIT.sunat + 1 });
     });
 
     it('cerca del límite cobra en la base: dos instancias no pasan del límite', async () => {
