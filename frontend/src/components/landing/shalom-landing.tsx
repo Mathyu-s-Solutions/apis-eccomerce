@@ -28,7 +28,7 @@ export function ShalomLanding({ brand, apiUrl }: { brand: Brand; apiUrl: string 
           <Stagger className="flex min-w-0 flex-[1_1_480px] flex-col gap-6">
             <span className="inline-flex items-center gap-2 self-start rounded-full border border-white/20 py-1.5 pl-2 pr-3.5 text-sm text-[var(--tint)]">
               <span className="whitespace-nowrap rounded-full bg-[var(--signature)] px-2.5 py-0.5 text-xs font-semibold text-white">API REST</span>
-              Rastreo, agencias, cotización y webhooks de Shalom
+              Shalom API Perú: rastreo, agencias, cotización y webhooks
             </span>
             <h1 className={cn('text-[clamp(40px,5.2vw,66px)] leading-[1.04]', DISPLAY.shalom)}>
               {brand.heroTitle} <span className="text-[var(--signature)]">para tu ecommerce</span>
@@ -193,6 +193,46 @@ export function ShalomLanding({ brand, apiUrl }: { brand: Brand; apiUrl: string 
         </div>
       </section>
 
+      <section id="comparacion" className="bg-[var(--section)] py-24">
+        <div className={cn(container, 'flex flex-col gap-10')}>
+          <Reveal>
+            <SectionHeading
+              brand={brand}
+              eyebrow="Shalom API o a mano"
+              title="Lo que cambia en tu día con la Shalom API"
+              intro="Si vendes por internet en el Perú y envías con Shalom, buena parte del trabajo es repetir lo mismo en la web de Shalom por cada pedido. La Shalom API hace esos pasos desde tu tienda o tu sistema."
+            />
+          </Reveal>
+          <Reveal>
+            <div className="overflow-x-auto rounded-2xl border border-[var(--border)] bg-white">
+              <table className="w-full min-w-[680px] text-left text-[15px] leading-relaxed">
+                <thead className="bg-[var(--dark)] text-white">
+                  <tr>
+                    <th scope="col" className="px-5 py-4 font-semibold">Tarea</th>
+                    <th scope="col" className="px-5 py-4 font-semibold">A mano, en la web de Shalom</th>
+                    <th scope="col" className="px-5 py-4 font-semibold">Con la Shalom API</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border)]">
+                  {manualVsApi(stats.total).map((row) => (
+                    <tr key={row.task}>
+                      <th scope="row" className="px-5 py-4 align-top font-semibold">{row.task}</th>
+                      <td className="px-5 py-4 align-top text-[var(--muted)]">{row.manual}</td>
+                      <td className="px-5 py-4 align-top">
+                        <span className="flex items-start gap-2.5">
+                          <Check size={18} aria-hidden className="mt-1 shrink-0 text-[var(--accent)]" />
+                          {row.api}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Reveal>
+        </div>
+      </section>
+
       <Features brand={brand} title="Todo lo que necesitas de Shalom" />
       <McpBand brand={brand} prompts={MCP_PROMPTS.shalom} />
       <Steps brand={brand} />
@@ -201,6 +241,37 @@ export function ShalomLanding({ brand, apiUrl }: { brand: Brand; apiUrl: string 
       <CtaBand brand={brand} title="¿Listo para integrar Shalom?" text="Crea tu cuenta gratis y obtén una API key al instante. Sin tarjeta." />
     </>
   );
+}
+
+/** Cada tarea del día a día con Shalom: cómo se hace a mano y cómo con la API (todo es lo que la API ya hace). */
+function manualVsApi(agencies: number) {
+  return [
+    {
+      task: 'Rastrear un pedido',
+      manual: 'Entrar a la web de Shalom, escribir la guía y la clave, y copiarle el estado al cliente.',
+      api: 'Una llamada a /track, o hasta 20 guías con /track/batch, con estados normalizados que tu tienda muestra sola.',
+    },
+    {
+      task: 'Avisar que el envío llegó',
+      manual: 'Revisar las guías una por una todos los días.',
+      api: 'Un webhook firmado cuando la guía cambia de estado, sin revisar nada.',
+    },
+    {
+      task: 'Elegir la agencia de destino',
+      manual: 'Buscar la agencia en el mapa y mandarle la dirección al cliente por WhatsApp.',
+      api: `Las ${agencies} agencias con horario y coordenadas, y la más cercana al cliente, listas para tu checkout.`,
+    },
+    {
+      task: 'Cotizar el envío',
+      manual: 'Calcular la tarifa en la web de Shalom con el tamaño de la caja.',
+      api: 'La tarifa terrestre o aérea entre dos agencias, por tamaño de caja, con el tiempo de llegada.',
+    },
+    {
+      task: 'Registrar la guía',
+      manual: 'Llenar el formulario de Shalom Pro por cada pedido.',
+      api: 'POST /shipments con tu cuenta de Shalom Pro, y el rótulo y el ticket en PDF.',
+    },
+  ];
 }
 
 function Stat({ value, label }: { value: number; label: string }) {

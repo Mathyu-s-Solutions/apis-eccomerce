@@ -305,7 +305,7 @@ Retry-After: 900
       { label: 'Cotizar Lima → Arequipa (aéreo)', code: curl('/v1/shalom', 'POST', '/quote', '{"origin":"220","destination":"7","air":true}') },
     ],
     seo: {
-      title: 'Shalom API: la API de Shalom para tu ecommerce en Perú',
+      title: 'Shalom API Perú: la API de Shalom para tu ecommerce',
       description:
         'API de Shalom para tu tienda: rastreo de guías, más de 550 agencias, cotización terrestre y aérea, guías con Shalom Pro y webhooks. Prueba gratis.',
       alternateNames: ['API de Shalom', 'Shalom API Perú', 'API Shalom'],
