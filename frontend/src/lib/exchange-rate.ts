@@ -1,6 +1,9 @@
 import 'server-only';
 import { cache } from 'react';
 import { unstable_cache } from 'next/cache';
+import { inRange, latestOf, pivotStored, shift, withFallback, type DayRate, type StoredRow } from './exchange-rate-fallback';
+
+export type { DayRate };
 
 /**
  * Tipo de cambio que publica la SBS (dólar) y el del euro, tomados de la API de series del
@@ -16,15 +19,6 @@ const MONTH_CODES: Record<string, string> = { ene: '01', jan: '01', feb: '02', m
 export const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'setiembre', 'octubre', 'noviembre', 'diciembre'];
 /** Primer mes con página propia. */
 export const FIRST_MONTH = { year: 2015, month: 1 };
-
-export interface DayRate {
-  /** AAAA-MM-DD */
-  date: string;
-  usdBuy: number | null;
-  usdSell: number | null;
-  eurBuy: number | null;
-  eurSell: number | null;
-}
 
 /** "09.Oct.26" → "2026-10-09" */
 function periodDate(name: string): string | null {
@@ -64,32 +58,63 @@ async function fetchRange(from: string, to: string): Promise<DayRate[]> {
   throw last;
 }
 
-// unstable_cache no guarda nada si la función falla: un error del BCRP no queda cacheado.
-const recentRates = unstable_cache(fetchRange, ['bcrp-exchange-recent'], { revalidate: 1800 });
+/** Días hacia atrás de la copia reciente: cubre el mes en curso y el anterior hasta que se cierra. */
+const WINDOW_DAYS = 75;
+
+// unstable_cache no guarda nada si la función falla: un error del BCRP no queda cacheado, y
+// mientras haya una copia buena se sigue mostrando esa (se renueva por detrás).
+//
+// Todo lo reciente sale de una sola copia con clave fija. Antes la clave llevaba la fecha de
+// hoy y cambiaba a medianoche: si a esa hora el BCRP rechazaba (su firewall rechaza a ratos
+// las IP de los proveedores de nube), la clave nueva no tenía copia y la página fallaba.
+const recentWindow = unstable_cache(
+  () => {
+    const today = limaToday();
+    return fetchRange(shift(today, -WINDOW_DAYS), today);
+  },
+  ['bcrp-exchange-window'],
+  { revalidate: 1800 },
+);
 const closedRates = unstable_cache(fetchRange, ['bcrp-exchange-closed'], { revalidate: 30 * 86_400 });
+
+/**
+ * Reserva para cuando aún no hay copia del BCRP (sitio recién publicado) y el BCRP no responde:
+ * lo que la API guardó en sunat_exchange_rates (el tick guarda el del día cada 30 min). Solo se
+ * lee en ese caso y se recuerda 6 h, para no despertar la base en cada visita.
+ */
+async function loadStored(): Promise<DayRate[]> {
+  const { prisma } = await import('./db');
+  const from = shift(limaToday(), -WINDOW_DAYS);
+  const rows = await prisma.$queryRaw<StoredRow[]>`
+    SELECT DISTINCT ON (quoted_date, currency) quoted_date AS "quotedDate", currency, purchase::float8 AS purchase, sale::float8 AS sale
+    FROM sunat_exchange_rates
+    WHERE quoted_date >= ${from}
+    ORDER BY quoted_date, currency, updated_at DESC`;
+  return pivotStored(rows);
+}
+const storedWindow = unstable_cache(loadStored, ['stored-exchange-window'], { revalidate: 6 * 3600 });
+
+/** La ventana reciente: la del BCRP o, si no hay ninguna copia y no responde, la de la API. */
+const recent = cache(async (): Promise<DayRate[]> => (await withFallback(recentWindow, storedWindow)).rates);
 
 /** Fecha de hoy en Lima (AAAA-MM-DD). */
 export function limaToday(): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Lima' }).format(new Date());
 }
 
-const shift = (date: string, days: number) => new Date(Date.parse(`${date}T12:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
-
 /** Los últimos ~30 días hábiles con cotización, del más antiguo al más reciente. */
-export const latestRates = cache((): Promise<DayRate[]> => {
-  const today = limaToday();
-  return recentRates(shift(today, -45), today);
-});
+export const latestRates = cache(async (): Promise<DayRate[]> => latestOf(await recent(), limaToday()));
 
 /** Los días con cotización de un mes (hasta hoy, si es el mes en curso). */
-export const monthRates = cache((year: number, month: number): Promise<DayRate[]> => {
+export const monthRates = cache(async (year: number, month: number): Promise<DayRate[]> => {
   const mm = String(month).padStart(2, '0');
   const from = `${year}-${mm}-01`;
   const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
   const to = `${year}-${mm}-${String(lastDay).padStart(2, '0')}`;
   const today = limaToday();
-  // Un mes cerrado hace más de una semana ya no cambia.
-  return to < shift(today, -7) ? closedRates(from, to) : recentRates(from, to < today ? to : today);
+  // Un mes cerrado hace más de una semana ya no cambia: copia propia por mes.
+  if (to < shift(today, -7)) return closedRates(from, to);
+  return inRange(await recent(), from, to < today ? to : today);
 });
 
 /** "octubre-2026" ↔ { year, month }. Acepta "septiembre" (se redirige a "setiembre"). */
