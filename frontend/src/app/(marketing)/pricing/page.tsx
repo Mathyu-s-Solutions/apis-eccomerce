@@ -1,3 +1,4 @@
+import PartnersBand from '@/components/partners/PartnersBand';
 import type { Metadata } from 'next';
 import { getSite } from '@/lib/brand-server';
 import { BRANDS } from '@/lib/brands';
@@ -60,6 +61,8 @@ export default async function PricingPage() {
           </section>
         ))}
         <HowToPay />
+        {/* MAT-102: agencias y desarrolladores → /partners */}
+        <PartnersBand />
       </div>
     );
   }
