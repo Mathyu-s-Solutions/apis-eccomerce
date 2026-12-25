@@ -35,6 +35,7 @@ function service(olvaSays: Record<string, string>) {
         return row;
       },
       updateMany: async ({ where }: any) => (db.push(`updateMany ${where.id ?? ''}`.trim()), { count: 1 }),
+      findMany: async ({ where }: any) => (db.push('findMany'), [...rows.values()].filter((r) => !where?.active || r.active)),
     },
     $transaction: async (ops: unknown[]) => (db.push(`transaction ${ops.length}`), ops),
   } as unknown as PrismaService;
@@ -104,5 +105,22 @@ describe('suscribir otra vez la misma guía', () => {
     vi.setSystemTime(at('14:05'));
     await w.subs.subscribe(RECORD, 'olva', { orderNumber: '111', orderCode: '26' });
     expect(w.db).toContain('upsert');
+  });
+
+  it('tras el tick, una guía que suscribió otra instancia (o hace más de 2 h) se repite sin la base', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(at('14:00'));
+    const first = service({});
+    await first.subs.subscribe(RECORD, 'olva', { orderNumber: '111', orderCode: '26' });
+
+    // Otra instancia con la misma base: no la suscribió ella.
+    const other = new TrackingSubscriptionsService((first.subs as any).prisma, {} as never, (first.subs as any).olva, {} as never, undefined, undefined, new DeferredWrites());
+    vi.setSystemTime(at('17:01'));
+    await other.preloadSubscribed();
+    first.db.length = 0;
+    vi.setSystemTime(at('17:10'));
+    const again = await other.subscribe(RECORD, 'olva', { orderNumber: '111', orderCode: '26' });
+    expect(again.subscription).toMatchObject({ active: true, lastCheckedAt: at('17:10') });
+    expect(first.db).toEqual([]);
   });
 });
