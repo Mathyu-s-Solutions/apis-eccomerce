@@ -164,23 +164,29 @@ function livePing(): Promise<ApiHealth> {
   return lastPing.health;
 }
 
-// Un minuto en caché: la página no le pega a Neon en cada visita. unstable_cache no guarda los
-// errores (la BD caída se vuelve a intentar en la siguiente visita).
-const cachedChecks = unstable_cache(loadChecks, ['status-checks'], { revalidate: 60 });
+// Los chequeos solo cambian en los ticks del worker (:00 y :30), así que se guardan en caché
+// hasta el próximo: leer status_checks en cada visita (o cada 3 min) despertaba Neon con cada
+// bot que pasaba por /status. La llave lleva el último tick: la primera visita después de un
+// tick lee la base y las demás usan esa lectura. unstable_cache no guarda los errores (la BD
+// caída se vuelve a intentar en la siguiente visita).
 
-/**
- * La caché entrega lo que tiene y renueva por detrás: tras horas sin visitas serían datos
- * viejos. Más de 3 minutos y se lee de nuevo.
- */
-async function fresh<T>(cached: () => Promise<T>, load: () => Promise<T>, at: (v: T) => string): Promise<T> {
-  const value = await cached();
-  return Date.now() - Date.parse(at(value)) > 3 * 60_000 ? load() : value;
+/** Minuto de cada media hora en que el tick ya guardó sus chequeos (empieza en la :00 y la :30). */
+const SAVED_BY_MIN = 8;
+
+/** Desde cuándo valen los chequeos guardados: el último tick que ya terminó (en UTC). */
+export function lastTickSaved(now = Date.now()): number {
+  const half = 30 * 60_000;
+  const start = Math.floor(now / half) * half + SAVED_BY_MIN * 60_000;
+  return start <= now ? start : start - half;
 }
+
+const cachedChecks = (): Promise<StatusChecks> =>
+  unstable_cache(loadChecks, ['status-checks', String(lastTickSaved())], { revalidate: 30 * 60 })();
 
 /** Los datos de la página y el momento en que se leyeron (contra él se calculan los "hace X min"). */
 export async function readStatus(): Promise<{ checks: StatusChecks | null; health: ApiHealth; now: number }> {
   const [checks, health] = await Promise.all([
-    fresh(cachedChecks, loadChecks, (c) => c.loadedAt).catch((e) => {
+    cachedChecks().catch((e) => {
       console.error('No se pudo leer status_checks:', e);
       return null;
     }),
