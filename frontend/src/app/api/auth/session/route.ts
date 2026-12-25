@@ -4,6 +4,8 @@ import { prisma } from '@/lib/db';
 import { createSession } from '@/lib/session';
 import { isAdminEmail } from '@/lib/current-user';
 import { verifyFirebaseIdToken } from '@/lib/firebase-token';
+import { cookies } from 'next/headers';
+import { ATTR_COOKIE, parseCookieValue } from '@/lib/attribution';
 
 // Login y registro: el navegador se autentica con Firebase (Google o
 // correo/contraseña) y envía su ID token; aquí se valida, se crea el usuario la
@@ -29,9 +31,13 @@ export async function POST(request: Request) {
   }
 
   const { email, name } = identity;
+  // MAT-64: origen del registro (UTM de la última visita con UTM). Solo se escribe al crear la
+  // cuenta (rama create del upsert): los logins posteriores nunca cambian el origen.
+  // Sin UTM se guarda "(direct)" para poder contar el total por origen.
+  const signupAttribution = parseCookieValue((await cookies()).get(ATTR_COOKIE)?.value) ?? { utm_source: '(direct)' };
   const user = await prisma.user.upsert({
     where: { email },
-    create: { email, name, role: isAdminEmail(email) ? 'admin' : 'user' },
+    create: { email, name, role: isAdminEmail(email) ? 'admin' : 'user', signupAttribution },
     update: {},
   });
   if (!user.name && name) {

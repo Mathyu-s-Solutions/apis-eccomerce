@@ -7,6 +7,7 @@ import { getSite } from '@/lib/brand-server';
 import { requestOrigin, siteIcons } from '@/lib/seo';
 import { themeVars } from '@/lib/theme';
 import { NavigationProgress } from '@/components/site/navigation-progress';
+import AttributionCapture from '@/components/site/attribution-capture';
 
 // Cada marca usa la tipografía de su web oficial. La marca se resuelve por request, así que
 // ninguna se precarga: se descarga solo la que el CSS termina usando.
@@ -55,6 +56,8 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
           <NavigationProgress />
         </Suspense>
         <div className="flex min-h-screen flex-col">{children}</div>
+        {/* MAT-64: guarda las UTM de la visita (cookie de primera parte, 30 días) para atribuir el registro. */}
+        <AttributionCapture />
         {/* Vercel Web Analytics: visitas y páginas vistas de todas las marcas (solo cuenta en Vercel). */}
         <Analytics />
       </body>

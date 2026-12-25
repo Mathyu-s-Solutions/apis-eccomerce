@@ -55,6 +55,7 @@ export function Footer({ site }: { site: Site }) {
                 ))}
                 <li><SiteLink site="hub" path="/pricing" className={link}>Precios y packs</SiteLink></li>
                 <li><SiteLink site="hub" path="/mcp" className={link}>MCP para ChatGPT, Claude y Codex</SiteLink></li>
+                <li><SiteLink site="hub" path="/partners" className={link}>Para agencias y desarrolladores</SiteLink></li>
                 <li><Link href="/status" className={link}>Estado del servicio</Link></li>
               </ul>
             </div>
