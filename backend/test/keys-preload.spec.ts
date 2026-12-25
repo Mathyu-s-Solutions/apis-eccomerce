@@ -19,6 +19,7 @@ const row = (raw: string, id: string) => ({
 function fakeDb() {
   const calls: string[] = [];
   const rows = [row('sk_live_cliente_uno', 'k1'), row('sk_live_cliente_dos', 'k2')];
+  const usage: Array<{ userId: string; product: string; used: number }> = [];
   const db = {
     enabled: true,
     apiKey: {
@@ -29,8 +30,17 @@ function fakeDb() {
         return rows.filter((r) => r.enabled && !(where.keyHash?.notIn ?? []).includes(r.keyHash));
       },
     },
+    // Lo consumido este mes: el cliente dos ya usó 7 de su plan.
+    planUsage: {
+      findUnique: async () => (calls.push('planUsage.findUnique'), null),
+      findMany: async () => (calls.push('planUsage.findMany'), usage),
+    },
+    usageCounter: {
+      findUnique: async () => (calls.push('usageCounter.findUnique'), null),
+      findMany: async () => (calls.push('usageCounter.findMany'), []),
+    },
   };
-  return { prisma: db as unknown as PrismaService, calls };
+  return { prisma: db as unknown as PrismaService, calls, usage };
 }
 
 describe('keys activas en memoria desde el tick', () => {
@@ -54,5 +64,26 @@ describe('keys activas en memoria desde el tick', () => {
     db.calls.length = 0;
     expect(await s.findByKey('sk_live_no_existe')).toBeNull();
     expect(db.calls).toEqual(['findUnique']);
+  });
+
+  it('tras el tick, el primer request de un cliente tampoco lee cuánto consumió: lo trae la carga del tick', async () => {
+    const db = fakeDb();
+    db.usage.push({ userId: 'u-k2', product: 'shalom', used: 7 });
+    const s = new PrismaApiKeyStore(db.prisma);
+    await s.refresh();
+    db.calls.length = 0;
+    const key = (await s.findByKey('sk_live_cliente_dos'))!;
+    expect((await s.usage(key, 'shalom')).used).toBe(7);
+    expect((await s.usage(key, 'olva')).used).toBe(0); // sin fila este mes: no consumió nada
+    expect(db.calls).toEqual([]);
+  });
+
+  it('sin carga reciente del tick, el consumo se lee de la base como antes', async () => {
+    const db = fakeDb();
+    const s = new PrismaApiKeyStore(db.prisma);
+    const key = (await s.findByKey('sk_live_cliente_dos'))!;
+    db.calls.length = 0;
+    await s.usage(key, 'shalom');
+    expect(db.calls.some((c) => c.endsWith('findUnique'))).toBe(true);
   });
 });
