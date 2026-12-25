@@ -1,6 +1,7 @@
 import 'server-only';
 import { cache } from 'react';
 import { unstable_cache } from 'next/cache';
+import { historyMonth, type ExchangeHistory } from './exchange-history';
 import { inRange, latestOf, pivotStored, shift, withFallback, type DayRate, type StoredRow } from './exchange-rate-fallback';
 
 export type { DayRate };
@@ -112,10 +113,29 @@ export const monthRates = cache(async (year: number, month: number): Promise<Day
   const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
   const to = `${year}-${mm}-${String(lastDay).padStart(2, '0')}`;
   const today = limaToday();
-  // Un mes cerrado hace más de una semana ya no cambia: copia propia por mes.
-  if (to < shift(today, -7)) return closedRates(from, to);
+  if (to < shift(today, -7)) return closedMonth(year, month, from, to, today);
   return inRange(await recent(), from, to < today ? to : today);
 });
+
+/**
+ * Un mes cerrado hace más de una semana ya no cambia. Primero el historial guardado en el repo;
+ * si aún no lo incluye, el BCRP con su copia por mes, y si falla sin copia, la ventana reciente
+ * cuando el mes cae en ella. Si nada lo tiene, el error llega a error.tsx de la página.
+ */
+async function closedMonth(year: number, month: number, from: string, to: string, today: string): Promise<DayRate[]> {
+  const history = (await import('@/data/exchange-history.json')).default as ExchangeHistory;
+  const saved = historyMonth(history, year, month);
+  if (saved) return saved;
+  try {
+    return await closedRates(from, to);
+  } catch (e) {
+    if (from >= shift(today, -WINDOW_DAYS)) {
+      const rates = inRange(await recent().catch(() => [] as DayRate[]), from, to);
+      if (rates.length) return rates;
+    }
+    throw e;
+  }
+}
 
 /** "octubre-2026" ↔ { year, month }. Acepta "septiembre" (se redirige a "setiembre"). */
 export function parsePeriod(slug: string): { year: number; month: number } | null {
