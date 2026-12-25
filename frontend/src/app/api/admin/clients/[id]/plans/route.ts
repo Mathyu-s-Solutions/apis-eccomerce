@@ -57,8 +57,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
           const plan = getPlan(item.product, item.plan)!;
           return prisma.subscription.upsert({
             where: where(item.product),
+            // Un plan asignado a mano no es anual: si renueva, se le ofrece por mes.
             create: { userId, product: item.product, plan: plan.id, monthlyLimit: plan.monthlyLimit, expiresAt },
-            update: { plan: plan.id, monthlyLimit: plan.monthlyLimit, expiresAt },
+            update: { plan: plan.id, monthlyLimit: plan.monthlyLimit, expiresAt, annual: false },
           });
         }),
       );
@@ -92,7 +93,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         await prisma.subscription.upsert({
           where: where(body.product),
           create: { userId, product: body.product, plan: 'free', monthlyLimit: body.monthlyLimit, expiresAt: null },
-          update: { plan: 'free', monthlyLimit: body.monthlyLimit, expiresAt: null },
+          update: { plan: 'free', monthlyLimit: body.monthlyLimit, expiresAt: null, annual: false },
         });
       }
       return NextResponse.json({ ok: true, message: 'Cuota de prueba actualizada.' });

@@ -1,5 +1,5 @@
-import { getPlan, groupByBundle, type Purchase } from './plans';
-import { addMonthsKeepingDay, limaDay, limaDaysUntil } from './renewal';
+import { ANNUAL_MONTHS, annualMonthlyPen, getPlan, groupByBundle, type Purchase } from './plans';
+import { addMonthsKeepingDay, limaDay, limaDaysUntil, monthsUntil } from './renewal';
 
 /**
  * Cambio a un plan o pack mayor a mitad del periodo: paga la diferencia por los
@@ -15,9 +15,14 @@ export interface UpgradeQuote {
   currentPen: number;
   /** Días que le quedan. */
   days: number;
+  /**
+   * Sus planes actuales son anuales: la diferencia va a precio anual (la de todos los
+   * meses que le quedan) y el plan nuevo sigue renovándose por año.
+   */
+  annual: boolean;
 }
 
-type Sub = { product: string; plan: string; expiresAt: Date | null };
+type Sub = { product: string; plan: string; expiresAt: Date | null; annual?: boolean };
 
 const listPrice = (s: { product: string; plan: string }) => getPlan(s.product, s.plan)?.pricedPen ?? 0;
 
@@ -52,19 +57,29 @@ export function upgradeQuote(subs: Sub[], purchase: Purchase, now = new Date()):
   }
   if (purchase.pricedPen <= currentPen) return null;
 
-  const start = addMonthsKeepingDay(expiresAt, -1);
-  const left = Math.min(1, (expiresAt.getTime() - now.getTime()) / (expiresAt.getTime() - start.getTime()));
-  const diff = Math.round((purchase.pricedPen - currentPen) * left * 100) / 100;
+  // La diferencia de cada mes que le queda (con un plan mensual, una parte de un mes;
+  // con uno anual, hasta 12), a precio anual si sus planes son anuales.
+  const annual = mine.every((s) => !!s.annual);
+  const rate = (pen: number) => (annual ? annualMonthlyPen(pen) : pen);
+  const left = monthsUntil(expiresAt, now);
+  const diff = Math.round((rate(purchase.pricedPen) - rate(currentPen)) * left * 100) / 100;
   return {
     expiresAt,
     amountPen: Math.max(1, Math.ceil(diff)),
     currentPen: Math.round(currentPen * 100) / 100,
     days: Math.max(1, limaDaysUntil(expiresAt, now)),
+    annual,
   };
 }
 
-/** Pagando `months` meses al cambiar de plan: la diferencia de este periodo y los meses extra a precio de lista. */
-export function upgradeTotal(quote: UpgradeQuote, purchase: Purchase, months = 1): { amountPen: number; expiresAt: Date } {
+/**
+ * Pagando más que la diferencia al cambiar de plan: los `months` − 1 meses extra a
+ * precio de lista o, con `annual`, un año más a precio anual después del vencimiento.
+ */
+export function upgradeTotal(quote: UpgradeQuote, purchase: Purchase, months = 1, annual = false): { amountPen: number; expiresAt: Date } {
+  if (annual) {
+    return { amountPen: quote.amountPen + purchase.annualPen, expiresAt: addMonthsKeepingDay(quote.expiresAt, ANNUAL_MONTHS) };
+  }
   return {
     amountPen: quote.amountPen + purchase.pricedPen * (months - 1),
     expiresAt: addMonthsKeepingDay(quote.expiresAt, months - 1),

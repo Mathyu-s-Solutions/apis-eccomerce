@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowRight, Check, CheckCircle2, ImagePlus, Loader2, Plus, Search, UserPlus, X } from 'lucide-react';
 import { activatedMessage } from '@/lib/admin-messages';
-import { allPurchases, getPlan, PAYMENT_METHODS, PRODUCT_NAME, PRODUCTS, purchaseOf, renewalPurchase, type Purchase } from '@/lib/plans';
+import { allPurchases, ANNUAL_MONTHS, annualOfferLabel, getPlan, PAYMENT_METHODS, PRODUCT_NAME, PRODUCTS, purchaseOf, renewalPurchase, type Purchase } from '@/lib/plans';
 import { renewedExpiry } from '@/lib/renewal';
 import { upgradeQuote, upgradeTotal } from '@/lib/upgrade';
 import { formatDate, formatSoles } from '@/lib/utils';
@@ -22,7 +22,7 @@ export interface ClientOption {
   email: string;
   name: string | null;
   phone: string | null;
-  subs: { product: string; plan: string; monthlyLimit: number | null; expiresAt: string | null }[];
+  subs: { product: string; plan: string; monthlyLimit: number | null; expiresAt: string | null; annual?: boolean }[];
 }
 
 const MONTHS = [1, 3, 6, 12] as const;
@@ -37,6 +37,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export function RegisterPaymentButton({
   client,
   purchase,
+  annual,
   children,
   variant = 'primary',
   size = 'md',
@@ -44,6 +45,8 @@ export function RegisterPaymentButton({
 }: {
   client?: ClientOption;
   purchase?: string;
+  /** Empieza en el plan anual (p. ej. al renovar un plan anual). */
+  annual?: boolean;
   children?: ReactNode;
   variant?: 'primary' | 'outline' | 'ghost';
   size?: 'sm' | 'md';
@@ -62,13 +65,13 @@ export function RegisterPaymentButton({
         description="Te pagó por fuera (Yape o Plin por WhatsApp, transferencia, efectivo): queda aprobado y se activa su plan al instante."
         className="max-w-xl"
       >
-        <RegisterPaymentForm client={client} initialPurchase={purchase} onClose={() => setOpen(false)} />
+        <RegisterPaymentForm client={client} initialPurchase={purchase} initialAnnual={annual} onClose={() => setOpen(false)} />
       </Dialog>
     </>
   );
 }
 
-function RegisterPaymentForm({ client: fixed, initialPurchase, onClose }: { client?: ClientOption; initialPurchase?: string; onClose: () => void }) {
+function RegisterPaymentForm({ client: fixed, initialPurchase, initialAnnual, onClose }: { client?: ClientOption; initialPurchase?: string; initialAnnual?: boolean; onClose: () => void }) {
   const router = useRouter();
   const [options, setOptions] = useState<ClientOption[] | null>(fixed ? [fixed] : null);
   const [client, setClient] = useState<ClientOption | null>(fixed ?? null);
@@ -82,7 +85,14 @@ function RegisterPaymentForm({ client: fixed, initialPurchase, onClose }: { clie
     return value && purchaseOf(value) ? value : '';
   });
   const purchase = purchaseOf(purchaseValue);
-  const [months, setMonths] = useState<number>(1);
+  const [monthsPicked, setMonths] = useState<number>(1);
+  // Plan anual: 12 meses a precio anual, y su plan queda anual (renueva por año).
+  const [annual, setAnnual] = useState(() => {
+    if (initialAnnual !== undefined) return initialAnnual;
+    const p = purchaseOf(initialPurchase ?? (fixed ? renewalPurchase(fixed.subs) : undefined) ?? '');
+    return !!p && !!fixed && p.items.every((i) => fixed.subs.some((s) => s.product === i.product && s.plan === i.plan && s.annual));
+  });
+  const months = annual ? ANNUAL_MONTHS : monthsPicked;
   const [amount, setAmount] = useState('');
   const [amountTouched, setAmountTouched] = useState(false);
   const [method, setMethod] = useState('yape_plin');
@@ -111,10 +121,10 @@ function RegisterPaymentForm({ client: fixed, initialPurchase, onClose }: { clie
   // Si ya tiene un plan y pasa a uno mayor: la diferencia por los días que le quedan.
   const subs = client?.subs ?? [];
   const quote = purchase && client ? upgradeQuote(subs.map((s) => ({ ...s, expiresAt: s.expiresAt ? new Date(s.expiresAt) : null })), purchase, now) : null;
-  const upgrade = quote && prorate && purchase ? upgradeTotal(quote, purchase, months) : null;
+  const upgrade = quote && prorate && purchase ? upgradeTotal(quote, purchase, months, annual) : null;
 
-  // Monto sugerido: precio de lista × meses (o el del cambio de plan), hasta que el admin lo cambie.
-  const suggested = upgrade ? upgrade.amountPen : purchase ? purchase.pricedPen * months : 0;
+  // Monto sugerido: precio de lista × meses, el del año (anual) o el del cambio de plan, hasta que el admin lo cambie.
+  const suggested = upgrade ? upgrade.amountPen : purchase ? (annual ? purchase.annualPen : purchase.pricedPen * months) : 0;
   const amountValue = amountTouched ? amount : purchase ? String(suggested) : '';
 
   // Vista previa de la captura; la URL se libera al cambiarla o al cerrar.
@@ -177,6 +187,7 @@ function RegisterPaymentForm({ client: fixed, initialPurchase, onClose }: { clie
       }
       fd.set('purchase', purchase.value);
       fd.set('months', String(months));
+      fd.set('annual', annual ? '1' : '0');
       fd.set('amountPen', amountValue || '0');
       fd.set('method', method);
       if (operationCode.trim()) fd.set('operationCode', operationCode.trim());
@@ -324,18 +335,27 @@ function RegisterPaymentForm({ client: fixed, initialPurchase, onClose }: { clie
             ))}
           </Select>
         </div>
-        <div>
+        <div className={annual ? 'pointer-events-none opacity-50' : undefined} aria-disabled={annual}>
           <span className="mb-1.5 block text-sm font-medium">Meses</span>
           <Segmented label="Meses" value={months} onChange={setMonths} options={MONTHS.map((m) => ({ value: m, label: String(m) }))} className="sm:w-48" />
         </div>
       </div>
 
+      <label className="flex items-start gap-2 text-sm">
+        <input type="checkbox" checked={annual} onChange={(e) => setAnnual(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)]" />
+        <span>
+          Plan anual: {ANNUAL_MONTHS} meses{purchase ? ` por ${formatSoles(purchase.annualPen)}` : ''} ({annualOfferLabel()}). Queda anual: los avisos le ofrecen renovar por un año.
+        </span>
+      </label>
+
       {quote && (
         <label className="flex items-start gap-2 text-sm">
           <input type="checkbox" checked={prorate} onChange={(e) => setProrate(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)]" />
           <span>
-            Cambio de plan: cobrar solo la diferencia por los {quote.days} {quote.days === 1 ? 'día' : 'días'} que le quedan ({formatSoles(quote.amountPen)}) y mantener su vencimiento del {formatDate(quote.expiresAt)}.
-            {months > 1 && ` Los ${months - 1} ${months === 2 ? 'mes extra va' : 'meses extra van'} a precio de lista.`}
+            Cambio de plan: cobrar solo la diferencia{quote.annual ? ' (a precio anual)' : ''} por los {quote.days} {quote.days === 1 ? 'día' : 'días'} que le quedan ({formatSoles(quote.amountPen)}) y mantener su vencimiento del {formatDate(quote.expiresAt)}.
+            {annual
+              ? ` Suma además un año a precio anual (${purchase ? formatSoles(purchase.annualPen) : ''}).`
+              : months > 1 && ` Los ${months - 1} ${months === 2 ? 'mes extra va' : 'meses extra van'} a precio de lista.`}
           </span>
         </label>
       )}

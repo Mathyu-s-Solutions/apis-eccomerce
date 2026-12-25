@@ -9,6 +9,8 @@ import { r2Configured, uploadProof } from './r2';
 import { currentPeriod } from './period';
 import { getClientDaily, REQUEST_LOG_DAYS, type DailyUsage } from './daily-usage';
 import {
+  ANNUAL_MONTHS,
+  annualMonthlyPen,
   freePlan,
   getPlan,
   groupByBundle,
@@ -67,6 +69,8 @@ export interface SubView {
   active: boolean;
   /** Un plan de pago (no el de prueba con una cuota a medida). */
   paid: boolean;
+  /** Plan anual: renueva una vez al año (precio anual). */
+  annual: boolean;
 }
 
 export type ClientStatus = 'paid' | 'lapsed' | 'trial';
@@ -106,12 +110,14 @@ export interface PaymentView {
   reviewedAt: string | null;
   reviewedBy: string | null;
   proof: 'image' | 'pdf' | null;
+  /** Las demás capturas de un pago en varias operaciones (Yape y Plin: hasta S/ 500 cada una); `n` = 2, 3… */
+  extraProofs: { n: number; kind: 'image' | 'pdf' }[];
   user: { id: string; email: string; name: string | null };
 }
 
 // ---------- Planes ----------
 
-function subView(s: { product: string; plan: string; monthlyLimit: number | null; expiresAt: Date | null }, now: Date): SubView | null {
+function subView(s: { product: string; plan: string; monthlyLimit: number | null; expiresAt: Date | null; annual: boolean }, now: Date): SubView | null {
   if (!isProduct(s.product)) return null;
   const plan = getPlan(s.product, s.plan);
   return {
@@ -122,16 +128,20 @@ function subView(s: { product: string; plan: string; monthlyLimit: number | null
     expiresAt: s.expiresAt?.toISOString() ?? null,
     active: !s.expiresAt || s.expiresAt > now,
     paid: s.plan !== 'free',
+    annual: s.annual,
   };
 }
 
-/** Precio de un mes de lo que tiene vigente (un pack completo cuesta lo del pack). Sin los planes sin vencimiento. */
+/**
+ * Precio de un mes de lo que tiene vigente (un pack completo cuesta lo del pack; un
+ * plan anual, su año entre 12). Sin los planes sin vencimiento.
+ */
 function monthlyValue(subs: SubView[]): number {
   const renewing = subs.filter((s) => s.active && s.paid && s.expiresAt);
-  return groupByBundle(renewing).reduce(
-    (sum, g) => sum + (g.bundle ? g.bundle.pricedPen : (getPlan(g.subs[0].product, g.subs[0].plan)?.pricedPen ?? 0)),
-    0,
-  );
+  return groupByBundle(renewing).reduce((sum, g) => {
+    const price = g.bundle ? g.bundle.pricedPen : (getPlan(g.subs[0].product, g.subs[0].plan)?.pricedPen ?? 0);
+    return sum + (g.subs.every((s) => s.annual) ? annualMonthlyPen(price) : price);
+  }, 0);
 }
 
 // ---------- Clientes ----------
@@ -144,7 +154,7 @@ const clientSelect = (now: Date) =>
     role: true,
     createdAt: true,
     profile: { select: { phone: true, note: true } },
-    subscriptions: { select: { product: true, plan: true, monthlyLimit: true, expiresAt: true } },
+    subscriptions: { select: { product: true, plan: true, monthlyLimit: true, expiresAt: true, annual: true } },
     apiKeys: { where: { enabled: true }, select: { product: true } },
     planUsage: { where: { period: currentPeriod(now) }, select: { product: true, used: true } },
     payments: { select: { status: true, amountPen: true } },
@@ -226,7 +236,7 @@ export const getClient = cache(async (id: string): Promise<ClientDetail | null> 
       where: { userId: id },
       orderBy: { createdAt: 'desc' },
       omit: { proofData: true },
-      include: { user: { select: { id: true, email: true, name: true } } },
+      include: { user: { select: { id: true, email: true, name: true } }, proofs: proofsSelect },
     }),
     prisma.planUsage.findMany({ where: { userId: id, period: { in: periods } } }),
   ]);
@@ -413,10 +423,16 @@ export async function getRecentFailures(hours = 24): Promise<FailureGroup[]> {
 
 // ---------- Pagos ----------
 
+/** Las capturas extra de un pago en varias operaciones de Yape o Plin (sin los bytes). */
+const proofsSelect = { select: { position: true, mime: true }, orderBy: { position: 'asc' } } as const;
+
+const proofKind = (mime: string): 'image' | 'pdf' => (mime === 'application/pdf' ? 'pdf' : 'image');
+
 function paymentView(p: {
   id: string; product: string; plan: string; amountPen: number; monthlyLimit: number | null; items: Prisma.JsonValue;
   method: string; operationCode: string | null; status: string; note: string | null; createdAt: Date;
   reviewedAt: Date | null; reviewedBy: string | null; proofMime: string;
+  proofs?: { position: number; mime: string }[];
   user: { id: string; email: string; name: string | null };
 }): PaymentView {
   return {
@@ -432,7 +448,8 @@ function paymentView(p: {
     reviewedAt: p.reviewedAt?.toISOString() ?? null,
     reviewedBy: p.reviewedBy,
     // Los que registra el admin a mano pueden no traer comprobante.
-    proof: !p.proofMime ? null : p.proofMime === 'application/pdf' ? 'pdf' : 'image',
+    proof: !p.proofMime ? null : proofKind(p.proofMime),
+    extraProofs: (p.proofs ?? []).map((x) => ({ n: x.position + 1, kind: proofKind(x.mime) })),
     user: p.user,
   };
 }
@@ -458,7 +475,7 @@ export async function listPayments(filter: PaymentFilter, q = '', take = 300): P
     // Los pendientes, del más antiguo (el que más espera) al más nuevo.
     orderBy: { createdAt: filter === 'pending' ? 'asc' : 'desc' },
     omit: { proofData: true },
-    include: { user: { select: { id: true, email: true, name: true } } },
+    include: { user: { select: { id: true, email: true, name: true } }, proofs: proofsSelect },
     take,
   });
   return payments.map(paymentView);
@@ -492,7 +509,8 @@ export interface Overview {
   pending: PaymentView[];
   pendingTotal: number;
   /** Planes de pago que vencen en 7 días o vencieron en los últimos 10. */
-  expiring: { client: ClientRow; purchase: string | undefined; name: string; expiresAt: string; overdue: boolean }[];
+  /** `annual`: lo que vence es un plan anual (se renueva por un año, a precio anual). */
+  expiring: { client: ClientRow; purchase: string | undefined; name: string; expiresAt: string; overdue: boolean; annual: boolean }[];
   /** Clientes en prueba que ya usaron 70% o más de su cuota: posibles ventas. */
   trialHot: { client: ClientRow; product: Product; used: number; limit: number }[];
   recent: ClientRow[];
@@ -538,6 +556,7 @@ export async function getOverview(now = new Date()): Promise<Overview> {
         name: g.bundle ? g.bundle.name : `${PRODUCT_NAME[g.subs[0].product]} ${g.subs[0].planName}`,
         expiresAt,
         overdue: at <= now.getTime(),
+        annual: g.subs.every((s) => s.annual),
       });
     }
   }
@@ -590,6 +609,8 @@ export interface RegisterPaymentInput {
   name?: string;
   purchase: string;
   months: number;
+  /** Plan anual: 12 meses a precio anual; su plan queda anual (renueva por año). */
+  annual?: boolean;
   amountPen: number;
   method: string;
   operationCode?: string;
@@ -623,15 +644,20 @@ export async function registerPayment(admin: CurrentUser, input: RegisterPayment
     if (!user) return { error: 'No existe ese cliente' } as const;
     const client = user;
 
-    // Cambio a un plan mayor a mitad del periodo: todos vencen cuando vencían sus planes (más los meses extra).
+    // Cambio a un plan mayor a mitad del periodo: todos vencen cuando vencían sus planes
+    // (más los meses extra, o un año con el plan anual).
+    const annual = input.annual === true;
+    const months = annual ? ANNUAL_MONTHS : input.months;
     const quote = input.prorate ? upgradeQuote(client.subscriptions, purchase, now) : null;
-    const until = quote ? upgradeTotal(quote, purchase, input.months).expiresAt.toISOString() : null;
+    const until = quote ? upgradeTotal(quote, purchase, months, annual).expiresAt.toISOString() : null;
+    // Queda anual si paga el año o si cambia de plan a mitad de su plan anual.
+    const yearly = annual || !!quote?.annual;
 
     // Si sigue en el mismo plan conserva su cuota (pudo ajustarse a mano); si no, la del catálogo.
     const items: PaymentItem[] = purchase.items.map((i) => {
       const current = client.subscriptions.find((s) => s.product === i.product);
       const monthlyLimit = current?.plan === i.plan ? current.monthlyLimit : (getPlan(i.product, i.plan)?.monthlyLimit ?? null);
-      return { ...i, monthlyLimit, ...(input.months > 1 ? { months: input.months } : {}), ...(until ? { expiresAt: until } : {}) };
+      return { ...i, monthlyLimit, ...(months > 1 ? { months } : {}), ...(until ? { expiresAt: until } : {}), ...(yearly ? { annual: true } : {}) };
     });
 
     const payment = await tx.payment.create({
@@ -675,7 +701,7 @@ export function clientOption(c: ClientRow) {
     email: c.email,
     name: c.name,
     phone: c.phone,
-    subs: c.subs.map((s) => ({ product: s.product, plan: s.plan, monthlyLimit: s.monthlyLimit, expiresAt: s.expiresAt })),
+    subs: c.subs.map((s) => ({ product: s.product, plan: s.plan, monthlyLimit: s.monthlyLimit, expiresAt: s.expiresAt, annual: s.annual })),
   };
 }
 

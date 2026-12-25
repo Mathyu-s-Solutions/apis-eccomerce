@@ -12,10 +12,10 @@ export function panelHref(path: string): string {
   return `${PANEL_URL}${path}`;
 }
 
-/** Ruta del panel para pagar un plan de una API (o un pack). */
-export function billingPath(choice: { product: string; plan: string } | { bundle: string }): string {
+/** Ruta del panel para pagar un plan de una API (o un pack); con `annual`, el plan anual ya elegido. */
+export function billingPath(choice: { product: string; plan: string } | { bundle: string }, annual = false): string {
   const qs = 'bundle' in choice ? `bundle=${choice.bundle}` : `product=${choice.product}&plan=${choice.plan}`;
-  return `/dashboard/billing?${qs}`;
+  return `/dashboard/billing?${qs}${annual ? '&ciclo=anual' : ''}`;
 }
 
 /** Pagar un plan de una API (o un pack) desde cualquier landing. */

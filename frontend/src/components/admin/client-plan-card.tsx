@@ -63,6 +63,7 @@ export function ClientPlanCard({ client, subs, product, used, keys }: {
         <div className="flex flex-col items-end gap-1">
           <Badge tone={paid ? 'accent' : lapsed ? 'danger' : 'neutral'}>{paid ? sub.planName : 'Prueba'}</Badge>
           {group?.bundle && paid && <span className="text-[11px] text-[var(--muted)]">{group.bundle.name}</span>}
+          {(paid || lapsed) && sub.annual && <span className="text-[11px] text-[var(--muted)]">Plan anual</span>}
         </div>
       </div>
 

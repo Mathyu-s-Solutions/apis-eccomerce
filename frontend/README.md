@@ -16,6 +16,17 @@ según el dominio, el **sitio central** (todas las APIs) y la landing de cada AP
   el comprobante adjunto y valida desde el admin; al aprobar, se activan por un mes
   los planes comprados (si es el mismo plan y sigue vigente, se suma un mes). El
   admin también puede asignar o quitar un plan a mano.
+- **Plan anual** (`ANNUAL_FREE_MONTHS` en `src/lib/plans.ts`): en Pagos y planes el
+  cliente elige Mensual o Anual; el anual paga 12 meses de una vez (12 − meses gratis)
+  y el plan queda 12 meses. `subscriptions.annual` marca que su último pago fue anual:
+  los avisos de vencimiento y la encuesta de salida le ofrecen renovar por un año
+  (`?ciclo=anual`), y un cambio a un plan mayor cobra la diferencia a precio anual por
+  todos los meses que le quedan (`src/lib/upgrade.ts`). La cuota sigue siendo mensual.
+- **Pagos de más de S/ 500** (`YAPE_MAX_PEN`, `proofsNeeded` en `src/lib/plans.ts`): Yape
+  y Plin dejan pagar hasta S/ 500 por operación, así que el cliente paga en varias
+  operaciones y sube una captura de cada una. La primera va en `payments` y las demás
+  en `payment_proofs` (R2 `proofs/{id}-2`…); el admin las ve todas en el pago y le
+  llegan adjuntas en el correo de pago por validar.
 
 ## Panel de admin (`/admin`)
 
@@ -46,7 +57,7 @@ como el dashboard de Uso. La página de estado no usa Recharts: sus barras son l
 **Registrar pago** (botón arriba a la derecha, en todo el admin) es para cuando el
 cliente paga por fuera, p. ej. Yape por WhatsApp: se elige el cliente (o se escribe un
 correo nuevo y se crea la cuenta; al entrar con ese correo la encuentra con su plan), el
-plan o pack, los meses (1, 3, 6 o 12), el monto, el N° de operación y, opcional, la captura
+plan o pack, los meses (1, 3, 6 o 12) o el plan anual, el monto, el N° de operación y, opcional, la captura
 (se puede pegar con Ctrl+V). Queda aprobado, activa o renueva el plan con la misma regla
 que un comprobante (`renewedExpiry` en `src/lib/renewal.ts`) y, si se marca, le llega el
 correo de pago confirmado.

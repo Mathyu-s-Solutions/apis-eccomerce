@@ -4,7 +4,7 @@ import { requireUser } from '@/lib/current-user';
 import { prisma } from '@/lib/db';
 import { BRANDS } from '@/lib/brands';
 import { currentPeriod } from '@/lib/period';
-import { BUNDLES, PLANS, PRODUCT_NAME } from '@/lib/plans';
+import { annualPrice, BUNDLES, PLANS, PRODUCT_NAME } from '@/lib/plans';
 import { getAccountPlans, type AccountPlan } from '@/lib/subscriptions';
 import { formatDate, formatNumber } from '@/lib/utils';
 import { getClientDaily, REQUEST_LOG_DAYS, USAGE_SERIES, type DailyUsage } from '@/lib/daily-usage';
@@ -19,7 +19,8 @@ import { apiConfig, dayRows } from '@/components/charts/series';
 function planStatus(p: AccountPlan): string {
   if (p.lapsed) return 'Tu plan venció: rige el de prueba hasta que lo renueves.';
   if (p.plan.id === 'free') return 'Plan de prueba, sin costo.';
-  return p.expiresAt ? `Vigente hasta el ${formatDate(p.expiresAt)}.` : 'Sin vencimiento.';
+  if (!p.expiresAt) return 'Sin vencimiento.';
+  return p.annual ? `Plan anual, vigente hasta el ${formatDate(p.expiresAt)}.` : `Vigente hasta el ${formatDate(p.expiresAt)}.`;
 }
 
 /** Días que faltan para un vencimiento (contando el día de hoy). */
@@ -122,8 +123,9 @@ export default async function DashboardHome() {
   );
   // Si tiene todo un pack, se renueva el pack (sale más barato que cada plan).
   const owned = BUNDLES.find((b) => b.items.every((i) => plans.find((p) => p.product === i.product)?.plan.id === i.plan));
+  // Un plan anual se renueva por otro año: Pagos abre con el plan anual elegido.
   const renewHref = (p: AccountPlan) =>
-    owned?.items.some((i) => i.product === p.product) ? `/dashboard/billing?bundle=${owned.id}` : `/dashboard/billing?product=${p.product}&plan=${p.plan.id}`;
+    (owned?.items.some((i) => i.product === p.product) ? `/dashboard/billing?bundle=${owned.id}` : `/dashboard/billing?product=${p.product}&plan=${p.plan.id}`) + (p.annual ? '&ciclo=anual' : '');
   // Vencimientos de los próximos 7 días (o ya vencidos), uno por fecha.
   const dueSoon = plans.filter((p) => p.plan.id !== 'free' && p.expiresAt && daysUntil(p.expiresAt) <= 7);
   const lapsed = plans.filter((p) => p.lapsed);
@@ -148,7 +150,7 @@ export default async function DashboardHome() {
         <Alert tone={lapsed.length ? 'error' : 'info'}>
           {lapsed.length > 0
             ? `Tu plan de ${lapsed.map((p) => PRODUCT_NAME[p.product]).join(' y ')} venció: rige el de prueba hasta que lo renueves. `
-            : `Tu plan de ${dueSoon.map((p) => PRODUCT_NAME[p.product]).join(' y ')} se renueva el ${formatDate(dueSoon[0].expiresAt!)}${owned && dueSoon.every((p) => owned.items.some((i) => i.product === p.product)) ? ` (${owned.name}, S/ ${owned.pricedPen})` : ''}. Paga antes para no quedarte sin servicio. `}
+            : `Tu plan ${dueSoon.every((p) => p.annual) ? 'anual ' : ''}de ${dueSoon.map((p) => PRODUCT_NAME[p.product]).join(' y ')} se renueva el ${formatDate(dueSoon[0].expiresAt!)}${owned && dueSoon.every((p) => owned.items.some((i) => i.product === p.product)) ? ` (${owned.name}, S/ ${dueSoon.every((p) => p.annual) ? `${annualPrice(owned.pricedPen)} al año` : owned.pricedPen})` : ''}. Paga antes para no quedarte sin servicio. `}
           <Link href={renewHref(lapsed[0] ?? dueSoon[0])} className="font-medium text-[var(--accent)]">Renovar ahora</Link>
         </Alert>
       )}

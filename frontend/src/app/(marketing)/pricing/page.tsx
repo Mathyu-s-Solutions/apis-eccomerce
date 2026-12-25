@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { getSite } from '@/lib/brand-server';
 import { BRANDS } from '@/lib/brands';
-import { BUNDLES, PLANS, PRODUCTS, bundlesWith, type Product } from '@/lib/plans';
+import { BUNDLES, PLANS, PRODUCTS, annualOfferLabel, bundlesWith, type Product } from '@/lib/plans';
 import { pageMetadata } from '@/lib/seo';
 import { BundleOffer, PlanGrid } from '@/components/marketing/plan-cards';
 import { SiteLink } from '@/components/site/site-link';
@@ -69,7 +69,7 @@ export default async function PricingPage() {
       <div className="mx-auto max-w-2xl text-center">
         <h1 className="text-4xl font-bold tracking-tight">Precios de {site.name}</h1>
         <p className="mt-3 text-[var(--muted)]">
-          Elige un plan según tus consultas al mes. Paga con Yape o Plin: subes tu comprobante y activamos tu plan.
+          Elige un plan según tus consultas al mes. Paga con Yape o Plin, por mes o una vez al año con {annualOfferLabel()}: subes tu comprobante y activamos tu plan.
         </p>
       </div>
       <div className="mt-12">

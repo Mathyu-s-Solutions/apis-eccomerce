@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { ArrowRight, Check, ChevronDown } from 'lucide-react';
 import type { Brand, BrandId } from '@/lib/brands';
 import type { FaqItem } from '@/lib/faq';
-import { BUNDLES, PLANS, bundleListPrice, fairUse, PRODUCT_NAME, shownPlans, unlimitedLabel } from '@/lib/plans';
+import { annualOfferLabel, annualPrice, BUNDLES, PLANS, bundleListPrice, fairUse, PRODUCT_NAME, shownPlans, unlimitedLabel } from '@/lib/plans';
 import { billingHref, panelHref } from '@/lib/urls';
 import { cn, formatNumber } from '@/lib/utils';
 import { FeatureIcon } from '@/components/marketing/icon';
@@ -194,6 +194,7 @@ export function Pricing({ brand, title }: { brand: Brand; title: string }) {
                   <div>
                     <span className={cn('text-[44px]', DISPLAY[brand.id])}>S/ {plan.pricedPen}</span>
                     <span className="opacity-70"> /mes</span>
+                    {plan.pricedPen > 0 && <span className="block text-[13px] opacity-70">o S/ {annualPrice(plan.pricedPen)} al año ({annualOfferLabel()})</span>}
                   </div>
                   <p className="-mt-3 text-sm opacity-80">
                     {plan.monthlyLimit === null ? unlimitedLabel(brand.id) : `${formatNumber(plan.monthlyLimit)} ${unit}/mes`}
@@ -230,13 +231,13 @@ export function Pricing({ brand, title }: { brand: Brand; title: string }) {
           >
             <span className="text-[17px]">
               <b>{b.name}:</b> {b.items.map((i) => `${PRODUCT_NAME[i.product]} ${PLANS[i.product].find((p) => p.id === i.plan)?.name ?? i.plan}`).join(' + ')} por{' '}
-              <b>S/ {b.pricedPen}</b> al mes{bundleListPrice(b) > b.pricedPen ? ` (en vez de S/ ${bundleListPrice(b)})` : ''}
+              <b>S/ {b.pricedPen}</b> al mes{bundleListPrice(b) > b.pricedPen ? ` (en vez de S/ ${bundleListPrice(b)})` : ''}, o S/ {annualPrice(b.pricedPen)} al año
             </span>
             <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--primary)]">Quiero el pack <ArrowRight size={18} /></span>
           </Link>
         ))}
         <p className="text-[15px] text-[var(--muted)]">
-          Pagas con Yape o Plin, subes tu comprobante y activamos tu plan al validarlo. Con la misma cuenta usas las demás APIs.
+          Pagas con Yape o Plin, por mes o una vez al año ({annualOfferLabel()}), subes tu comprobante y activamos tu plan al validarlo. Con la misma cuenta usas las demás APIs.
           <span className="mt-1 block text-[13px]">{fairUse(brand.id)}</span>
         </p>
       </div>

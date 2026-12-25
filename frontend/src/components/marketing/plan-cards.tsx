@@ -1,5 +1,5 @@
 import { Check, Sparkles } from 'lucide-react';
-import { PRODUCT_NAME, shownPlans, bundleListPrice, fairUse, unlimitedLabel, type Bundle, type Product } from '@/lib/plans';
+import { PRODUCT_NAME, annualOfferLabel, annualPrice, shownPlans, bundleListPrice, fairUse, unlimitedLabel, type Bundle, type Product } from '@/lib/plans';
 import { billingHref, panelHref } from '@/lib/urls';
 import { cn, formatNumber, formatSoles } from '@/lib/utils';
 import { Card, Badge } from '@/components/ui/primitives';
@@ -26,6 +26,9 @@ export function PlanGrid({ product }: { product: Product }) {
             <span className="text-3xl font-bold">{plan.pricedPen === 0 ? 'Gratis' : formatSoles(plan.pricedPen)}</span>
             {plan.pricedPen > 0 && <span className="text-sm text-[var(--muted)]">/mes</span>}
           </div>
+          {plan.pricedPen > 0 && (
+            <p className="mt-1 text-xs text-[var(--muted)]">o {formatSoles(annualPrice(plan.pricedPen))} al año ({annualOfferLabel()})</p>
+          )}
           <p className="mt-1 text-sm text-[var(--muted)]">
             {plan.monthlyLimit === null ? unlimitedLabel(product) : `${formatNumber(plan.monthlyLimit)} ${unit}/mes`}
           </p>
@@ -88,6 +91,7 @@ export function BundleOffer({ bundle, className }: { bundle: Bundle; className?:
           <span className="text-[var(--on-dark-muted)]">/mes</span>
         </div>
         {list > bundle.pricedPen && <span className="text-sm font-semibold text-[var(--tint)]">Ahorras {formatSoles(list - bundle.pricedPen)} al mes</span>}
+        <span className="text-sm text-[var(--on-dark-muted)]">o {formatSoles(annualPrice(bundle.pricedPen))} al año ({annualOfferLabel()})</span>
         <ButtonLink href={billingHref({ bundle: bundle.id })} className="bg-white text-[var(--dark)] hover:bg-[var(--tint)]">
           Quiero el pack
         </ButtonLink>
