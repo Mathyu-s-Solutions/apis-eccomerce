@@ -41,12 +41,12 @@ export function Footer({ site }: { site: Site }) {
   return (
     <footer className="bg-[var(--darker)] text-[var(--on-dark-muted)]">
       <div className="mx-auto max-w-6xl px-4 pb-10 pt-14">
-        <div className="flex flex-col justify-between gap-8 md:flex-row">
+        <div className="flex flex-col justify-between gap-8 xl:flex-row">
           <div className="max-w-sm">
             <p className="text-xl font-extrabold text-white">{site.name}</p>
             <p className="mt-2 text-[15px] leading-relaxed">{site.tagline}. Un producto de Mathyu&apos;s Solutions.</p>
           </div>
-          <div className="grid grid-cols-2 gap-10 text-[15px] sm:auto-cols-max sm:grid-flow-col sm:grid-cols-none">
+          <div className="grid grid-cols-2 gap-10 text-[15px] sm:grid-cols-3 xl:auto-cols-max xl:grid-flow-col xl:grid-cols-none">
             <div>
               <p className="mb-3 font-semibold text-white">APIs</p>
               <ul className="space-y-2">

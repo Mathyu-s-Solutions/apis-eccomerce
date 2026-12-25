@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { getSite } from '@/lib/brand-server';
 import { Header } from '@/components/site/header';
 import { Footer } from '@/components/site/footer';
+import { IndependentNotice } from '@/components/site/independent-notice';
 
 /**
  * Páginas de contenido para buscadores (agencias, tipo de cambio, catálogos, guías): mismo
@@ -14,6 +15,7 @@ export default async function ContentLayout({ children }: { children: ReactNode 
   return (
     <>
       <Header site={site} />
+      <IndependentNotice site={site} />
       <main className="flex-1">{children}</main>
       <Footer site={site} />
     </>

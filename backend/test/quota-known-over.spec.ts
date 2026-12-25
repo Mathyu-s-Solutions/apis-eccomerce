@@ -39,6 +39,10 @@ function fakeDb(start: { used: number; plans: Plan[] }) {
     },
     planUsage: {
       findUnique: async () => (calls.push('planUsage.findUnique'), { used }),
+      findMany: async () => (calls.push('planUsage.findMany'), [{ userId: 'u1', product: 'shalom', used }]),
+    },
+    usageCounter: {
+      findMany: async () => (calls.push('usageCounter.findMany'), []),
     },
     $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
       calls.push('$queryRaw');
@@ -89,38 +93,37 @@ describe('cuota agotada: los reintentos no despiertan la base', () => {
     expect(db.calls).toContain('$queryRaw');
 
     db.calls.length = 0;
-    for (const t of ['10:12', '10:17', '10:22', '10:27', '10:32', '10:57']) {
+    for (const t of ['10:12', '10:17', '10:22', '10:27', '10:32', '10:57', '11:00', '11:01', '11:02', '11:05', '11:07']) {
       s.now = () => at(t);
       expect(await rejection(s.consume(key, 1, 'shalom'))).toEqual(first);
     }
-    expect(db.calls).toEqual([]);
-
-    // En la ventana del tick (a la :00) la base está despierta de todos modos: se le pregunta de nuevo.
-    s.now = () => at('11:00');
-    expect(await rejection(s.consume(key, 1, 'shalom'))).toEqual(first);
-    expect(db.calls).toContain('apiKey.findUnique');
-
-    db.calls.length = 0;
-    s.now = () => at('11:05');
-    await rejection(s.consume(key, 1, 'shalom'));
+    // Ni en punto (el tick rastrea sin la base) ni a la :05 (el tick ya terminó con ella): un
+    // cliente que reintenta cada 5 min en punto caía a la :05 y la tenía despierta 3 min más.
     expect(db.calls).toEqual([]);
     // Nada se cobró.
     expect(db.used()).toBe(9031);
   });
 
-  it('un plan renovado se ve en la ventana del tick, aunque la key en memoria traiga el vencido', async () => {
+  it('el tick relee el contador y renueva el "sin cuota": pasadas 2 h los reintentos siguen sin despertar la base', async () => {
     const db = fakeDb({ used: 9031, plans: expired });
     const s = new PrismaApiKeyStore(db.prisma);
     s.now = () => at('10:07');
     const key = (await s.findByKey(RAW))!;
-    await rejection(s.consume(key, 1, 'shalom'));
+    const first = await rejection(s.consume(key, 1, 'shalom'));
 
-    db.setPlans([{ product: 'shalom', plan: 'plataforma', monthlyLimit: null, expiresAt: FUTURE }]);
-    s.now = () => at('10:12');
-    await rejection(s.consume(key, 1, 'shalom'));
+    // Ticks de las 11 y las 12, con la base despierta.
+    for (const t of ['11:01', '12:01']) {
+      s.now = () => at(t);
+      await s.refresh();
+    }
+    expect(db.calls).toContain('planUsage.findMany');
 
-    s.now = () => at('11:01');
-    expect(await s.consume(key, 1, 'shalom')).toMatchObject({ plan: 'plataforma', limit: null });
+    db.calls.length = 0;
+    for (const t of ['12:05', '12:10', '12:35', '13:05']) {
+      s.now = () => at(t);
+      expect(await rejection(s.consume((await s.findByKey(RAW))!, 1, 'shalom'))).toEqual(first);
+    }
+    expect(db.calls).toEqual([]);
   });
 
   it('un plan renovado se ve cuando el tick relee las keys', async () => {

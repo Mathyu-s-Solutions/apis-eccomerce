@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { DeferredWrites, inTickWindow } from '../prisma/deferred-writes';
+import { DeferredWrites } from '../prisma/deferred-writes';
 import {
   type ApiKeyRecord,
   ApiKeyStore,
@@ -21,7 +21,8 @@ const MAX_CACHED_KEYS = 10_000;
 const MAX_WRITE_FAILURES = 3;
 /**
  * Lo que vale en memoria que la base dijo "sin cuota" (429) antes de volver a preguntarle aunque
- * esté dormida: lo mismo que una key en memoria, por si esta instancia no recibe el tick.
+ * esté dormida: lo mismo que una key en memoria, por si esta instancia no recibe el tick. El tick
+ * relee el contador con la base despierta y, si sigue sin cuota, lo vuelve a contar desde ahí.
  */
 export const OVER_MAX_AGE_MS = KEY_MAX_AGE_MS;
 
@@ -90,19 +91,22 @@ interface Counter {
  *  - Las keys se guardan en memoria y se refrescan cuando la base está despierta por el tick
  *    completo (cada hora, a la :00). Una key revocada sigue sirviendo hasta el próximo tick; un plan recién
  *    activado se ve antes de responder 403 o el primer 429, porque se relee la key (tras ese
- *    429, en la ventana del tick: ver `knownOver`).
+ *    429, cuando el tick relee las keys: ver `knownOver`).
  *  - La cuota se cuenta en memoria y se escribe en el tick (DeferredWrites). Cerca del límite
  *    (exactMargin) se cobra en la base como antes, con la sentencia atómica
  *    `... WHERE used + n <= limit RETURNING used`: si dos requests compiten por la última
  *    unidad, solo una pasa, aunque sean de instancias distintas.
- *  - Sin cuota (la base ya respondió 429), los reintentos se rechazan en memoria hasta que la
- *    base esté despierta por el tick: un cliente con el plan vencido que reintentaba cada 5 min
- *    la tuvo encendida día y noche (20-dic). Ver `knownOver`.
+ *  - Sin cuota (la base ya respondió 429), los reintentos se rechazan en memoria; el tick relee
+ *    el contador y las keys: un cliente con el plan vencido que reintentaba cada 5 min la tuvo
+ *    encendida día y noche (20-dic). Ver `knownOver`.
  *
  * Keys con dueño: la cuota es la del plan del cliente para esa API (`plan_usage`, compartida
  * por todas sus keys); `usage_counters` sigue contando por key para mostrar el consumo de cada
  * una en el portal.
  */
+/** El consumo que leyó el tick vale hasta el próximo (cada hora), con margen si uno se atrasa. */
+const USAGE_SNAPSHOT_VALID_MS = 75 * 60_000;
+
 @Injectable()
 export class PrismaApiKeyStore extends ApiKeyStore {
   private readonly logger = new Logger(PrismaApiKeyStore.name);
@@ -111,6 +115,12 @@ export class PrismaApiKeyStore extends ApiKeyStore {
   /** Consumo por key (informativo) de las keys con dueño, aún sin escribir: `apiKeyId|period` → n. */
   private readonly keyCounts = new Map<string, number>();
   private readonly keyFailures = new Map<string, number>();
+  /**
+   * El consumo del mes de todos los planes y keys, leído en el tick (`counter id` → usado). Un
+   * contador que la instancia todavía no tenía toma su base de aquí en vez de leer la base de
+   * datos: si no aparece, no se consumió nada este mes. Vale hasta el próximo tick.
+   */
+  private usageSnapshot: { period: string; at: number; used: Map<string, number> } | null = null;
   /** Reloj (los tests lo fijan). */
   now: () => number = () => Date.now();
 
@@ -243,13 +253,40 @@ export class PrismaApiKeyStore extends ApiKeyStore {
       const byHash = new Map(rows.map((r) => [r.keyHash, r]));
       for (const h of chunk) this.keys.set(h, { record: toRecord(byHash.get(h) ?? null), loadedAt: now });
     }
+    // Las keys activas que esta instancia todavía no vio: el primer request de cada cliente (tras
+    // un despliegue o un arranque en frío) despertaba la base solo para leer su key (21-dic).
+    const room = MAX_CACHED_KEYS - this.keys.size;
+    if (room > 0) {
+      const unseen = await this.prisma.apiKey.findMany({
+        where: { enabled: true, keyHash: { notIn: [...this.keys.keys()] } },
+        include: KEY_INCLUDE,
+        orderBy: { createdAt: 'desc' },
+        take: room,
+      });
+      for (const row of unseen) this.keys.set(row.keyHash, { record: toRecord(row), loadedAt: now });
+    }
     const period = currentPeriod();
+    // El consumo del mes de todos: así el primer request de un cliente en esta instancia no
+    // despierta la base para leer cuánto le queda.
+    const [plans, keyCounters] = await Promise.all([
+      this.prisma.planUsage.findMany({ where: { period }, select: { userId: true, product: true, used: true } }),
+      this.prisma.usageCounter.findMany({ where: { period }, select: { apiKeyId: true, used: true } }),
+    ]);
+    const used = new Map<string, number>();
+    for (const r of plans) used.set(`plan|${r.userId}|${r.product}|${period}`, r.used);
+    for (const r of keyCounters) used.set(`key|${r.apiKeyId}||${period}`, r.used);
+    this.usageSnapshot = { period, at: now, used };
     for (const [id, c] of this.counters) {
       if (c.period !== period && !c.pending) {
         this.counters.delete(id);
         continue;
       }
-      if (c.base !== null && !c.pending) await this.withLock(c, async () => void (c.base = await this.readCounter(c)));
+      if (c.base !== null && !c.pending) {
+        await this.withLock(c, async () => void (c.base = used.get(id) ?? 0));
+        // Recién leído de la base: si sigue sin cuota, los reintentos siguen sin despertarla otro
+        // rato (si el plan cambió, el límite ya no coincide y `knownOver` vuelve a preguntar).
+        if (c.over) c.over.at = this.now();
+      }
     }
   }
 
@@ -260,14 +297,14 @@ export class PrismaApiKeyStore extends ApiKeyStore {
    * con este mismo límite, hace menos de OVER_MAX_AGE_MS, y lo que dice la memoria (la base de
    * entonces, o la que releyó el tick, más lo de esta instancia) sigue sin dejar espacio.
    *
-   * En la ventana del tick no: la base está despierta de todos modos y se le pregunta, con lo que
-   * un plan recién activado se ve antes de responder 429. Fuera de ella, un plan nuevo se ve
-   * cuando el tick relee las keys (a lo más 1 h): el límite cambia y deja de coincidir.
+   * Tampoco se le pregunta en la ventana del tick: un cliente que reintenta cada 5 min en punto
+   * cae a la :05, cuando el tick ya terminó con la base, y la tenía despierta 3 min más cada hora
+   * (21-dic). Un plan nuevo se ve cuando el tick relee las keys (a lo más 1 h): el límite cambia y
+   * deja de coincidir.
    */
   private knownOver(c: Counter, limit: number | null, units: number): boolean {
     if (!c.over || limit === null || c.base === null || c.over.limit !== limit) return false;
-    const now = this.now();
-    if (now - c.over.at >= OVER_MAX_AGE_MS || inTickWindow(now)) return false;
+    if (this.now() - c.over.at >= OVER_MAX_AGE_MS) return false;
     return c.base + c.pending + units > limit;
   }
 
@@ -305,8 +342,18 @@ export class PrismaApiKeyStore extends ApiKeyStore {
   private async ensureBase(c: Counter): Promise<void> {
     if (c.base !== null) return;
     await this.withLock(c, async () => {
-      if (c.base === null) c.base = await this.readCounter(c);
+      if (c.base !== null) return;
+      const snap = this.usageSnapshot;
+      if (snap && snap.period === c.period && Date.now() - snap.at < USAGE_SNAPSHOT_VALID_MS) {
+        c.base = snap.used.get(this.counterId(c)) ?? 0;
+        return;
+      }
+      c.base = await this.readCounter(c);
     });
+  }
+
+  private counterId(c: Counter): string {
+    return `${c.table}|${c.owner}|${c.product}|${c.period}`;
   }
 
   private async readCounter(c: Counter): Promise<number> {

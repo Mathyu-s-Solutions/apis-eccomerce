@@ -94,7 +94,7 @@ export default async function ProvincePage({ params }: Props) {
         </p>
       </PageIntro>
 
-      <div className="grid items-start gap-10 lg:grid-cols-[1fr_minmax(0,340px)]">
+      <div className="grid grid-cols-1 items-start gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,340px)]">
         <div className="flex flex-col gap-10">
           {groups.map(([district, agencies]) => (
             <section key={district || 'all'} className="flex flex-col gap-4">

@@ -75,7 +75,7 @@ export function AgencyCard({ agency, headingLevel = 'h3', linkName = true }: { a
 /** La razón de ser de estas páginas: llevar a quien vende por internet a la API. */
 export function ApiCta({ brand, title, text, code }: { brand: Brand; title: string; text: string; code: string }) {
   return (
-    <section className="grid gap-8 rounded-3xl bg-[var(--dark)] p-7 text-white md:grid-cols-[1fr_1.1fr] md:p-10">
+    <section className="grid grid-cols-1 gap-8 rounded-3xl bg-[var(--dark)] p-7 text-white md:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] md:p-10">
       <div className="flex flex-col gap-4">
         <p className="text-sm font-semibold text-[var(--signature)]">{brand.name} para tu tienda</p>
         <h2 className="text-[clamp(24px,3vw,34px)] font-extrabold leading-tight tracking-tight">{title}</h2>

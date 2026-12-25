@@ -15,6 +15,14 @@ const MISSING_KEEP_MS = 24 * HOUR;
 const MEMORY_TTL_MS = 6 * HOUR;
 const REFRESH_CHUNK = 500;
 const MAX_MEMORY = 20_000;
+/**
+ * El tick carga en memoria las guías de la base (las más usadas primero, hasta este tope). Si
+ * cupieron todas, una guía que no está en memoria tampoco está en la base: hasta el próximo tick
+ * no se pregunta a la base por ella (era lo que la despertaba con cada guía nueva).
+ */
+const PRELOAD_MAX = 10_000;
+/** La carga completa vale hasta el próximo tick (cada hora), con margen si uno se atrasa. */
+const PRELOAD_VALID_MS = 75 * 60_000;
 
 const scryptAsync = promisify(scrypt) as (input: string, salt: string, keylen: number, options: { N: number }) => Promise<Buffer>;
 
@@ -69,6 +77,8 @@ export class ShalomGuideCache {
   private readonly guideWrites = new Map<string, GuideWrite>();
   /** Marcas de "nunca la encontró": fecha = guardar, null = borrar (ya la encontró). */
   private readonly missingWrites = new Map<string, Date | null>();
+  /** Cuándo el tick cargó todas las guías de la base (null: no las cargó o no cupieron). */
+  private preloadedAt: number | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -171,36 +181,59 @@ export class ShalomGuideCache {
 
   /**
    * Con la base despierta (tick): borra las marcas de más de un día, olvida las guías que nadie
-   * consultó en MEMORY_TTL_MS y relee las demás. Así una consulta no despierta la base solo para
-   * refrescar una guía que ya conocía (un cliente que recorre sus guías cada pocos minutos la
-   * despertaba cada vez que a una se le vencían las 6 h): solo van a la base las guías nuevas.
+   * consultó en MEMORY_TTL_MS y carga en memoria las guías de la base y sus marcas. Así una
+   * consulta no despierta la base para refrescar una guía que ya conocía, y si cupieron todas,
+   * tampoco para una guía nueva (no está en la base): solo va a Shalom.
    */
   async refresh(now = Date.now()): Promise<void> {
     await this.prisma.shalomMissingGuide.deleteMany({ where: { checkedAt: { lt: new Date(now - MISSING_KEEP_MS) } } });
-    const reread: string[] = [];
     for (const [key, state] of this.states) {
       if (this.guideWrites.has(key) || this.missingWrites.has(key)) continue;
       if (now - (state.usedAt ?? state.seenAt) >= MEMORY_TTL_MS) this.states.delete(key);
-      else reread.push(key);
     }
-    for (let i = 0; i < reread.length; i += REFRESH_CHUNK) {
-      const chunk = reread.slice(i, i + REFRESH_CHUNK);
-      const [rows, missing] = await Promise.all([
-        this.prisma.shalomGuide.findMany({ where: { keyHash: { in: chunk } } }),
-        this.prisma.shalomMissingGuide.findMany({ where: { keyHash: { in: chunk } } }),
-      ]);
-      const guides = new Map(rows.map((r) => [r.keyHash, r]));
-      const marks = new Map(missing.map((m) => [m.keyHash, m.checkedAt]));
-      for (const key of chunk) {
-        const state = this.states.get(key);
-        // Lo que cambió en memoria mientras se leía gana (se escribe en el próximo tick).
-        if (!state || this.guideWrites.has(key) || this.missingWrites.has(key)) continue;
-        const row = guides.get(key);
-        state.guide = row ? { oseId: row.oseId, transitTime: row.transitTime, goneAt: row.goneAt } : null;
-        state.missingAt = marks.get(key) ?? null;
-        state.seenAt = now;
+    const [rows, marks] = await Promise.all([
+      this.prisma.shalomGuide.findMany({
+        select: { keyHash: true, oseId: true, transitTime: true, goneAt: true },
+        orderBy: { lastUsedAt: 'desc' },
+        take: PRELOAD_MAX,
+      }),
+      this.prisma.shalomMissingGuide.findMany({ select: { keyHash: true, checkedAt: true } }),
+    ]);
+    const complete = rows.length < PRELOAD_MAX;
+    const guides = new Map(rows.map((r) => [r.keyHash, r]));
+    const missing = new Map(marks.map((m) => [m.keyHash, m.checkedAt]));
+    const apply = (key: string, row: { oseId: string; transitTime: string | null; goneAt: Date | null } | undefined) => {
+      // Lo que cambió en memoria mientras se leía gana (se escribe en el próximo tick).
+      if (this.guideWrites.has(key) || this.missingWrites.has(key)) return;
+      const state = this.states.get(key);
+      const guide = row ? { oseId: row.oseId, transitTime: row.transitTime, goneAt: row.goneAt } : null;
+      const missingAt = missing.get(key) ?? null;
+      if (state) Object.assign(state, { guide, missingAt, seenAt: now });
+      else if (this.states.size < MAX_MEMORY) this.states.set(key, { guide, missingAt, seenAt: now });
+    };
+    for (const [key, row] of guides) apply(key, row);
+    for (const key of missing.keys()) if (!guides.has(key)) apply(key, undefined);
+
+    // Las que siguen en uso y no vinieron en la carga: si cupieron todas, ya no están en la base;
+    // si no, se releen como antes.
+    const reread = [...this.states.keys()].filter(
+      (k) => !guides.has(k) && !missing.has(k) && !this.guideWrites.has(k) && !this.missingWrites.has(k),
+    );
+    if (complete) {
+      for (const key of reread) apply(key, undefined);
+    } else {
+      for (let i = 0; i < reread.length; i += REFRESH_CHUNK) {
+        const chunk = reread.slice(i, i + REFRESH_CHUNK);
+        const [more, moreMarks] = await Promise.all([
+          this.prisma.shalomGuide.findMany({ where: { keyHash: { in: chunk } } }),
+          this.prisma.shalomMissingGuide.findMany({ where: { keyHash: { in: chunk } } }),
+        ]);
+        for (const m of moreMarks) missing.set(m.keyHash, m.checkedAt);
+        const found = new Map(more.map((r) => [r.keyHash, r]));
+        for (const key of chunk) apply(key, found.get(key));
       }
     }
+    this.preloadedAt = complete ? now : null;
   }
 
   // ─── Internos ─────────────────────────────────────────────────────────────
@@ -213,6 +246,12 @@ export class ShalomGuideCache {
     }
     const now = Date.now();
     if (!this.prisma.enabled) return hit ?? { guide: null, missingAt: null, seenAt: now };
+    // El tick cargó todas las guías hace poco: la que no está en memoria tampoco está en la base.
+    if (!hit && this.preloadedAt !== null && now - this.preloadedAt < PRELOAD_VALID_MS) {
+      const state: GuideState = { guide: null, missingAt: null, seenAt: now, usedAt: now };
+      this.remember(key, state);
+      return state;
+    }
     const [row, missing] = await Promise.all([
       this.prisma.shalomGuide.findUnique({ where: { keyHash: key } }),
       this.prisma.shalomMissingGuide.findUnique({ where: { keyHash: key } }),

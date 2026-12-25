@@ -336,7 +336,7 @@ function fakePro(
       create: async ({ data }: any) => history.push({ createdAt: tick(), ...data }),
       count: async ({ where }: any) => history.filter((h) => h.userId === where.userId && h.ref === where.ref).length,
       findMany: async ({ where }: any) =>
-        history.filter((h) => h.userId === where.userId && (!where.action || h.action === where.action) && (!where.createdAt?.gte || h.createdAt >= where.createdAt.gte)).sort((a, b) => a.createdAt - b.createdAt),
+        history.filter((h) => (!where.userId || h.userId === where.userId) && (!where.action || h.action === where.action) && (!where.createdAt?.gte || h.createdAt >= where.createdAt.gte)).sort((a, b) => a.createdAt - b.createdAt),
     },
     shalomProShipment: {
       upsert: async ({ where, create }: any) => {
@@ -344,12 +344,12 @@ function fakePro(
         return create;
       },
       findUnique: async ({ where }: any) => shipments.get(where.oseId) ?? null,
-      findMany: async ({ where }: any) => [...shipments.values()].filter((x) => x.userId === where.userId).reverse(),
+      findMany: async ({ where }: any = {}) => [...shipments.values()].filter((x) => !where?.userId || x.userId === where.userId).reverse(),
     },
     shalomProAccount: {
       findUnique: async ({ where }: any) => rows.get(id(where)) ?? null,
       findFirst: async ({ where }: any) => ofUser(where.userId)[0] ?? null,
-      findMany: async ({ where, take }: any) => ofUser(where.userId).slice(0, take),
+      findMany: async ({ where, take }: any = {}) => (where?.userId ? ofUser(where.userId) : [...rows.values()]).slice(0, take),
       count: async ({ where }: any) => ofUser(where.userId).length,
       upsert: async ({ where, create, update }: any) => {
         const now = new Date(Date.UTC(2026, 10, 20) + seq++);
@@ -675,6 +675,30 @@ describe('ShalomProService', () => {
     await pro.service.connect('user-1', { email: 'n1@b.pe', password: 'x' }, 'tienda-1', limit);
   });
 
+  it('la lista de cuentas se lee de la base una vez y se renueva al conectar o desconectar', async () => {
+    const pro = fakePro();
+    const limit = PRO_ACCOUNTS_LIMIT.plataforma;
+    await pro.service.connect('user-1', { email: 'a@b.pe', password: 'x' }, 'tienda-a', limit);
+    const prisma = (pro.service as any).prisma;
+    let reads = 0;
+    const findMany = prisma.shalomProAccount.findMany;
+    prisma.shalomProAccount.findMany = (args: any) => (reads++, findMany(args));
+
+    // Un cliente que la pide antes de cada guía, cada pocos minutos: una sola lectura.
+    for (let i = 0; i < 5; i++) expect((await pro.service.accounts('user-1')).map((a) => a.account)).toEqual(['tienda-a']);
+    expect(reads).toBe(1);
+
+    await pro.service.connect('user-1', { email: 'b@b.pe', password: 'y' }, 'tienda-b', limit);
+    reads = 0;
+    expect((await pro.service.accounts('user-1')).map((a) => a.account)).toEqual(['tienda-a', 'tienda-b']);
+    await pro.service.disconnect('user-1', 'tienda-a');
+    expect((await pro.service.accounts('user-1')).map((a) => a.account)).toEqual(['tienda-b']);
+    expect(reads).toBe(2);
+    // Lo que recibe el cliente es una copia: cambiarla no toca la lista guardada.
+    (await pro.service.accounts('user-1'))[0].account = 'otra';
+    expect((await pro.service.accounts('user-1'))[0].account).toBe('tienda-b');
+  });
+
   it('con varias cuentas crea cada guía con la que se indica y pide sus PDFs con la misma', async () => {
     const pro = fakePro();
     const limit = PRO_ACCOUNTS_LIMIT.empresarial;
@@ -753,6 +777,27 @@ describe('ShalomProService', () => {
 describe('rastreo con la cuenta de Shalom Pro que creó la guía', () => {
   const isList = (p: string) => p.startsWith('/service-orders/shipments/');
 
+  it('tras la carga del tick, rastrear no lee la base: ni para un cliente sin Shalom Pro ni para uno con guías', async () => {
+    const pro = fakePro({ lists: { transit: [{ serviceOrderIdEmpresarial: 999001, guideNumber: '87654321', status: 'en_transito' }] } });
+    await pro.service.connect('user-1', { email: 'ventas@tienda.pe', password: 'secreta' });
+    await pro.service.createShipment('user-1', shipment());
+    const fresh = new ShalomProService((pro.service as any).client, (pro.service as any).prisma, pro.secrets, pro.guides);
+    await fresh.preloadOwnTracking();
+    const prisma = (pro.service as any).prisma;
+    const reads = [vi.spyOn(prisma.shalomProShipment, 'findMany'), vi.spyOn(prisma.shalomProAccount, 'findMany'), vi.spyOn(prisma.shalomProConnection, 'findMany')];
+    expect(await fresh.trackOwn('user-1', { orderNumber: '87654321' })).toMatchObject({ kind: 'found', oseId: '999001' });
+    expect(await fresh.trackOwn('user-sin-pro', { orderNumber: '11111111' })).toEqual({ kind: 'not-own' });
+    for (const r of reads) expect(r).not.toHaveBeenCalled();
+  });
+
+  it('la primera guía de un cliente que no tenía nada se rastrea igual (vuelve a mirar la base)', async () => {
+    const pro = fakePro({ lists: { transit: [{ serviceOrderIdEmpresarial: 999001, guideNumber: '87654321', status: 'en_transito' }] } });
+    await pro.service.preloadOwnTracking();
+    await pro.service.connect('user-1', { email: 'ventas@tienda.pe', password: 'secreta' });
+    await pro.service.createShipment('user-1', shipment());
+    expect(await pro.service.trackOwn('user-1', { orderNumber: '87654321' })).toMatchObject({ kind: 'found' });
+  });
+
   it('la busca en las listas de la cuenta (sin captcha ni login) y reusa las listas 5 min', async () => {
     const pro = fakePro({ lists: { transit: [{ serviceOrderIdEmpresarial: 999001, guideNumber: '87654321', status: 'en_transito', destination: { name: 'AV PARRA 379' } }] } });
     await pro.service.connect('user-1', { email: 'ventas@tienda.pe', password: 'secreta' });
@@ -781,8 +826,11 @@ describe('rastreo con la cuenta de Shalom Pro que creó la guía', () => {
       // 40 min después (la lista venció a los 30) y fuera de la ventana del tick: no lee la base.
       vi.setSystemTime(new Date('2026-12-21T02:50:00Z'));
       expect(await pro.service.trackOwn('user-1', { orderNumber: '87654321' })).toMatchObject({ kind: 'found' });
-      // En la ventana del tick (a la :00) la base está despierta: se relee.
-      vi.setSystemTime(new Date('2026-12-21T03:01:00Z'));
+      // En punto el tick todavía rastrea sin la base: tampoco la lee.
+      vi.setSystemTime(new Date('2026-12-21T03:00:30Z'));
+      expect(await pro.service.trackOwn('user-1', { orderNumber: '87654321' })).toMatchObject({ kind: 'found' });
+      // En la ventana del tick (de la :02 a la :07) la base está despierta: se relee.
+      vi.setSystemTime(new Date('2026-12-21T03:03:00Z'));
       expect(await pro.service.trackOwn('user-1', { orderNumber: '87654321' })).toMatchObject({ kind: 'not-own' });
     } finally {
       vi.useRealTimers();
