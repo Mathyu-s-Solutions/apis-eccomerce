@@ -72,6 +72,26 @@ export default async function DocsPage() {
         </span>
       </Link>
 
+      {/* Postman */}
+      {brand.postmanCollection && (
+        <a
+          href={brand.postmanCollection}
+          target="_blank"
+          rel="noopener"
+          className="group mt-4 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[var(--border)] p-5 transition-colors hover:border-[var(--accent)]"
+        >
+          <span>
+            <span className="block font-semibold">Colección de Postman: varias empresas (RUC) con una sola cuenta</span>
+            <span className="text-sm text-[var(--muted)]">
+              Registra dos empresas de prueba, emite boleta y factura cambiando la cabecera x-ruc, consulta el estado y da de baja. Todo en beta, sin costo.
+            </span>
+          </span>
+          <span className="inline-flex items-center gap-1 text-sm font-semibold text-[var(--accent)]">
+            Ver en GitHub <ArrowRight size={14} />
+          </span>
+        </a>
+      )}
+
       {/* Quickstart */}
       <section className="mt-12">
         <h2 className="text-2xl font-semibold">Inicio rápido</h2>

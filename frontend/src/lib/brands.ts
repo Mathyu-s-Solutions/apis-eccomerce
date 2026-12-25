@@ -85,6 +85,8 @@ export interface Brand {
   /** Errores propios de esta API (además de 401/403/429, comunes a todas). */
   errors?: { intro: string; items: ErrorDoc[]; example?: string };
   quickstart: { label: string; code: string }[];
+  /** Colección de Postman pública (en GitHub) que se enlaza desde /docs. */
+  postmanCollection?: string;
   /**
    * La portada en Google: título y descripción con la búsqueda tal cual la escribe la gente
    * ("Olva API", "API de Olva"), y las otras formas de nombrar la API (alternateName del
@@ -447,6 +449,8 @@ Retry-After: 900
       section: '#EDF0F4',
     },
     apiPrefix: '/v1/sunat',
+    postmanCollection:
+      'https://github.com/Mathyu-s-Solutions/apis-eccomerce/tree/main/postman?utm_source=sunat-docs&utm_medium=referral&utm_campaign=partners-multi-ruc',
     features: [
       { icon: 'FileText', title: 'Comprobantes electrónicos', description: 'Factura, boleta, notas de crédito y débito: XML UBL 2.1 firmado, enviado a SUNAT y con su CDR. Crédito, detracción, anticipos, exportación, gratuitas y descuentos.' },
       { icon: 'Truck', title: 'Guías de remisión', description: 'Guía de remitente (transporte público o privado) y de transportista, por la API REST de SUNAT.' },

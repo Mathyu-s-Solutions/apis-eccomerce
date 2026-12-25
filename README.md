@@ -16,6 +16,7 @@ Monorepo:
 - Ambas apps usan la **misma base Neon**; el backend es el dueño del esquema (migraciones).
 - Investigación de los servicios originales: [docs/investigacion-upstreams.md](docs/investigacion-upstreams.md).
 - Arquitectura y decisiones: [docs/arquitectura.md](docs/arquitectura.md).
+- Colección de Postman pública de SUNAT API (multi-RUC, en beta): [postman/](postman/).
 
 ## Despliegue
 
