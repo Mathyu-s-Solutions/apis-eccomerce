@@ -25,6 +25,7 @@ model User {
   role         String    @default("user") // user | admin
   createdAt    DateTime  @default(now()) @map("created_at")
   updatedAt    DateTime  @updatedAt @map("updated_at")
+  signupAttribution Json? @map("signup_attribution") // MAT-64: UTM con las que llegó al registrarse
   apiKeys       ApiKey[]
   payments      Payment[]
   subscriptions Subscription[]
