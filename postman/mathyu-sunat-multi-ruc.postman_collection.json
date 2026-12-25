@@ -1,0 +1,241 @@
+{
+  "info": {
+    "name": "Mathyu's APIs · SUNAT API multi-RUC (beta demo)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Unofficial e-invoicing API for Peru by Mathyu's Solutions. Not affiliated with SUNAT or the Peruvian government, and not an OSE or PSE. Docs: https://sunat.mathyusolutions.com/docs?utm_source=postman&utm_medium=collection&utm_campaign=partners-multi-ruc\n\nSet `api_key` (create it in your dashboard) and keep companies in **beta** (beta calls are not charged). All RUCs, DNIs and names in this collection are fictitious.\n\nRun order: 1 → 2 → 3 → 4 → 5. Requests in folder 3 save `serie`/`numero` into collection variables used by folder 4."
+  },
+  "variable": [
+    { "key": "base_url", "value": "https://mathyu-apis-vzuxpxsama-rj.a.run.app" },
+    { "key": "api_key", "value": "TU_API_KEY" },
+    { "key": "ruc", "value": "20000000001", "description": "Active issuer (sent as x-ruc). Switch to 20000000010 to issue as company B." },
+    { "key": "ruc_a", "value": "20000000001" },
+    { "key": "ruc_b", "value": "20000000010" },
+    { "key": "factura_serie", "value": "F001" },
+    { "key": "factura_numero", "value": "" },
+    { "key": "boleta_serie", "value": "B001" },
+    { "key": "boleta_numero", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "1. Companies (free)",
+      "item": [
+        {
+          "name": "Register company A (beta)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "x-api-key", "value": "{{api_key}}", "type": "text" },
+              { "key": "content-type", "value": "application/json", "type": "text" }
+            ],
+            "url": { "raw": "{{base_url}}/v1/sunat/companies", "host": ["{{base_url}}"], "path": ["v1", "sunat", "companies"] },
+            "description": "Registers or updates an issuer. Without SUNAT credentials it stays in beta and can already issue test documents.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"ruc\": \"{{ruc_a}}\",\n  \"razon_social\": \"EMPRESA DEMO A S.A.C.\",\n  \"direccion\": \"AV. DEMO 123\",\n  \"ubigeo\": \"150101\"\n}",
+              "options": { "raw": { "language": "json" } }
+            }
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('HTTP 200', () => pm.response.to.have.status(200));"] } }]
+        },
+        {
+          "name": "Register company B (beta)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "x-api-key", "value": "{{api_key}}", "type": "text" },
+              { "key": "content-type", "value": "application/json", "type": "text" }
+            ],
+            "url": { "raw": "{{base_url}}/v1/sunat/companies", "host": ["{{base_url}}"], "path": ["v1", "sunat", "companies"] },
+            "description": "Second fictitious issuer for the multi-RUC demo.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"ruc\": \"{{ruc_b}}\",\n  \"razon_social\": \"EMPRESA DEMO B S.A.C.\",\n  \"direccion\": \"AV. DEMO 123\",\n  \"ubigeo\": \"150101\"\n}",
+              "options": { "raw": { "language": "json" } }
+            }
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('HTTP 200', () => pm.response.to.have.status(200));"] } }]
+        },
+        {
+          "name": "List companies",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "x-api-key", "value": "{{api_key}}", "type": "text" }],
+            "url": { "raw": "{{base_url}}/v1/sunat/companies", "host": ["{{base_url}}"], "path": ["v1", "sunat", "companies"] },
+            "description": "Your companies and what each one still needs for production."
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('HTTP 200', () => pm.response.to.have.status(200));"] } }]
+        }
+      ]
+    },
+    {
+      "name": "2. Switch issuer (x-ruc)",
+      "item": [
+        {
+          "name": "Use company A",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "x-api-key", "value": "{{api_key}}", "type": "text" }],
+            "url": { "raw": "{{base_url}}/v1/sunat/companies", "host": ["{{base_url}}"], "path": ["v1", "sunat", "companies"] },
+            "description": "Helper: sets {{ruc}} = {{ruc_a}}. Every request in folders 3–4 sends x-ruc: {{ruc}}."
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.collectionVariables.set('ruc', pm.collectionVariables.get('ruc_a'));", "console.log('x-ruc ->', pm.collectionVariables.get('ruc'));"] } }]
+        },
+        {
+          "name": "Use company B",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "x-api-key", "value": "{{api_key}}", "type": "text" }],
+            "url": { "raw": "{{base_url}}/v1/sunat/companies", "host": ["{{base_url}}"], "path": ["v1", "sunat", "companies"] },
+            "description": "Helper: sets {{ruc}} = {{ruc_b}}."
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.collectionVariables.set('ruc', pm.collectionVariables.get('ruc_b'));", "console.log('x-ruc ->', pm.collectionVariables.get('ruc'));"] } }]
+        }
+      ]
+    },
+    {
+      "name": "3. Issue documents (1 document each; free in beta)",
+      "item": [
+        {
+          "name": "Issue boleta",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "x-api-key", "value": "{{api_key}}", "type": "text" },
+              { "key": "content-type", "value": "application/json", "type": "text" },
+              { "key": "x-ruc", "value": "{{ruc}}", "type": "text", "description": "Issuer RUC. Required when the account has more than one company." }
+            ],
+            "url": { "raw": "{{base_url}}/v1/sunat/documents", "host": ["{{base_url}}"], "path": ["v1", "sunat", "documents"] },
+            "description": "Boleta to a fictitious DNI. Response: estado, hash and links to XML, CDR and PDF (ticket and A4). `numero` is optional and is omitted here.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"documento\": \"boleta\",\n  \"serie\": \"B001\",\n  \"cliente_tipo_de_documento\": \"1\",\n  \"cliente_numero_de_documento\": \"12345678\",\n  \"cliente_denominacion\": \"CLIENTE DE PRUEBA\",\n  \"items\": [\n    {\n      \"descripcion\": \"Polo\",\n      \"cantidad\": \"2\",\n      \"valor_unitario\": \"42.372881\"\n    }\n  ],\n  \"total\": \"100.00\"\n}",
+              "options": { "raw": { "language": "json" } }
+            }
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "const j = pm.response.json();",
+            "pm.test('success', () => pm.expect(j.success).to.eql(true));",
+            "if (j.payload) {",
+            "  pm.collectionVariables.set('boleta_serie', j.payload.serie);",
+            "  pm.collectionVariables.set('boleta_numero', j.payload.numero);",
+            "  console.log('estado:', j.payload.estado, '| XML:', j.payload.xml, '| CDR:', j.payload.cdr, '| PDF:', j.payload.pdf && j.payload.pdf.a4);",
+            "}"
+          ] } }]
+        },
+        {
+          "name": "Issue factura",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "x-api-key", "value": "{{api_key}}", "type": "text" },
+              { "key": "content-type", "value": "application/json", "type": "text" },
+              { "key": "x-ruc", "value": "{{ruc}}", "type": "text", "description": "Issuer RUC. Required when the account has more than one company." }
+            ],
+            "url": { "raw": "{{base_url}}/v1/sunat/documents", "host": ["{{base_url}}"], "path": ["v1", "sunat", "documents"] },
+            "description": "Factura to a fictitious RUC client (cliente_tipo_de_documento 6). 508.474576 + 18% IGV = 600.00.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"documento\": \"factura\",\n  \"serie\": \"F001\",\n  \"cliente_tipo_de_documento\": \"6\",\n  \"cliente_numero_de_documento\": \"20000000028\",\n  \"cliente_denominacion\": \"CLIENTE EMPRESA DEMO S.A.C.\",\n  \"items\": [\n    {\n      \"descripcion\": \"Servicio de prueba\",\n      \"cantidad\": \"1\",\n      \"valor_unitario\": \"508.474576\"\n    }\n  ],\n  \"total\": \"600.00\"\n}",
+              "options": { "raw": { "language": "json" } }
+            }
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "const j = pm.response.json();",
+            "pm.test('success', () => pm.expect(j.success).to.eql(true));",
+            "if (j.payload) {",
+            "  pm.collectionVariables.set('factura_serie', j.payload.serie);",
+            "  pm.collectionVariables.set('factura_numero', j.payload.numero);",
+            "  console.log('estado:', j.payload.estado, '| XML:', j.payload.xml, '| CDR:', j.payload.cdr, '| PDF:', j.payload.pdf && j.payload.pdf.a4);",
+            "}"
+          ] } }]
+        }
+      ]
+    },
+    {
+      "name": "4. Follow-up",
+      "item": [
+        {
+          "name": "Document status (free)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "x-api-key", "value": "{{api_key}}", "type": "text" },
+              { "key": "content-type", "value": "application/json", "type": "text" },
+              { "key": "x-ruc", "value": "{{ruc}}", "type": "text", "description": "Issuer RUC. Required when the account has more than one company." }
+            ],
+            "url": { "raw": "{{base_url}}/v1/sunat/status", "host": ["{{base_url}}"], "path": ["v1", "sunat", "status"] },
+            "description": "Status, XML, CDR and PDF of a document. Body: `documento`, `serie`, `numero` (from the API request schema; not yet shown on the public docs page).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"documento\": \"factura\",\n  \"serie\": \"{{factura_serie}}\",\n  \"numero\": \"{{factura_numero}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            }
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('HTTP 200', () => pm.response.to.have.status(200));", "const j = pm.response.json(); console.log(j.payload);"] } }]
+        },
+        {
+          "name": "List documents (free)",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "x-api-key", "value": "{{api_key}}", "type": "text" },
+              { "key": "x-ruc", "value": "{{ruc}}", "type": "text", "description": "Issuer RUC. Required when the account has more than one company." }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/sunat/documents?page=1&per_page=20",
+              "host": ["{{base_url}}"],
+              "path": ["v1", "sunat", "documents"],
+              "query": [{ "key": "page", "value": "1" }, { "key": "per_page", "value": "20" }]
+            },
+            "description": "Issued documents of the active issuer (x-ruc). Optional filters: documento, serie, estado, desde, hasta, cliente. Pagination: page and per_page (max 100)."
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('HTTP 200', () => pm.response.to.have.status(200));"] } }]
+        },
+        {
+          "name": "Void factura",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "x-api-key", "value": "{{api_key}}", "type": "text" },
+              { "key": "content-type", "value": "application/json", "type": "text" },
+              { "key": "x-ruc", "value": "{{ruc}}", "type": "text", "description": "Issuer RUC. Required when the account has more than one company." }
+            ],
+            "url": { "raw": "{{base_url}}/v1/sunat/voided", "host": ["{{base_url}}"], "path": ["v1", "sunat", "voided"] },
+            "description": "Communicates the voiding (baja) of an accepted factura or note. Costs 1 document (free in beta). Boletas are voided via the daily summary. Body: `motivo` and `documento_afectado` (from the API request schema; not yet shown on the public docs page).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"motivo\": \"ANULACIÓN DE OPERACIÓN\",\n  \"documento_afectado\": {\n    \"documento\": \"factura\",\n    \"serie\": \"{{factura_serie}}\",\n    \"numero\": \"{{factura_numero}}\"\n  }\n}",
+              "options": { "raw": { "language": "json" } }
+            }
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('HTTP 200', () => pm.response.to.have.status(200));"] } }]
+        }
+      ]
+    },
+    {
+      "name": "5. Cleanup",
+      "item": [
+        {
+          "name": "Delete company B",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "x-api-key", "value": "{{api_key}}", "type": "text" }],
+            "url": { "raw": "{{base_url}}/v1/sunat/companies/{{ruc_b}}", "host": ["{{base_url}}"], "path": ["v1", "sunat", "companies", "{{ruc_b}}"] },
+            "description": "Deletes a company with no real (production) documents."
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('HTTP 200', () => pm.response.to.have.status(200));"] } }]
+        },
+        {
+          "name": "Delete company A",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "x-api-key", "value": "{{api_key}}", "type": "text" }],
+            "url": { "raw": "{{base_url}}/v1/sunat/companies/{{ruc_a}}", "host": ["{{base_url}}"], "path": ["v1", "sunat", "companies", "{{ruc_a}}"] },
+            "description": "Deletes a company with no real (production) documents."
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('HTTP 200', () => pm.response.to.have.status(200));"] } }]
+        }
+      ]
+    }
+  ]
+}
