@@ -32,7 +32,13 @@ function setup(opts: { platform?: boolean; accounts?: Record<string, Array<{ ref
   const prisma = {
     enabled: true,
     shalomProAccount: {
-      findMany: async ({ where }: { where: { userId: string } }) => {
+      findMany: async ({ where }: { where?: { userId: string } }) => {
+        if (!where) {
+          dbReads.push('todas');
+          return Object.entries(opts.accounts ?? {}).flatMap(([userId, list]) =>
+            list.map((a, i) => ({ userId, ...a, password: `sealed:${a.password}`, createdAt: new Date(i) })),
+          );
+        }
         dbReads.push(where.userId);
         return (opts.accounts?.[where.userId] ?? []).map((a, i) => ({ ...a, password: `sealed:${a.password}`, createdAt: new Date(i) }));
       },
@@ -47,6 +53,33 @@ function setup(opts: { platform?: boolean; accounts?: Record<string, Array<{ ref
 }
 
 describe('sesión de Shalom Pro para rastrear (Shalom la exige desde el 30-nov-2026)', () => {
+  it('con las cuentas cargadas en el tick, una sesión nueva no lee la base', async () => {
+    const { auth, logins, dbReads } = setup({ accounts: { u1: [{ ref: 'default', email: 'diego@tienda.pe', password: 'clave-diego' }] } });
+    await auth.loadAccounts();
+    expect(dbReads).toEqual(['todas']);
+    expect((await auth.token('u1')).key).toBe('user:u1');
+    expect((await auth.token('u9')).key).toBe(PLATFORM); // sin cuenta: la de la plataforma
+    expect(dbReads).toEqual(['todas']);
+    expect(logins).toEqual(['diego@tienda.pe', 'plataforma@mathyu.pe']);
+  });
+
+  it('si el cliente conecta o quita su cuenta después de la carga, esa se mira en la base', async () => {
+    const accounts: Record<string, Array<{ ref: string; email: string; password: string }>> = {};
+    const { auth, dbReads } = setup({ accounts });
+    await auth.loadAccounts();
+    accounts.u1 = [{ ref: 'default', email: 'diego@tienda.pe', password: 'clave-diego' }];
+    auth.forget('u1');
+    expect((await auth.token('u1')).key).toBe('user:u1');
+    expect(dbReads).toEqual(['todas', 'u1']);
+  });
+
+  it('una carga de hace más de una hora ya no vale: vuelve a la base', async () => {
+    const { auth, dbReads } = setup({ accounts: { u1: [{ ref: 'default', email: 'diego@tienda.pe', password: 'clave-diego' }] } });
+    await auth.loadAccounts(Date.now() - 2 * 3_600_000);
+    expect((await auth.token('u1')).key).toBe('user:u1');
+    expect(dbReads).toEqual(['todas', 'u1']);
+  });
+
   it('el cliente rastrea con su cuenta de Shalom Pro; el token queda en memoria', async () => {
     const { auth, logins, dbReads } = setup({ accounts: { u1: [{ ref: 'tienda-2', email: 'otra@tienda.pe', password: 'x' }, { ref: 'default', email: 'diego@tienda.pe', password: 'clave-diego' }] } });
     expect(await auth.token('u1')).toEqual({ key: 'user:u1', token: 'tok-diego@tienda.pe-1', fresh: true });

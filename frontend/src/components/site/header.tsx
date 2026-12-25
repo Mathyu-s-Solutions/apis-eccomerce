@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { Boxes, Package } from 'lucide-react';
 import { BRAND_IDS, BRANDS, type Site } from '@/lib/brands';
 import { ButtonLink } from '@/components/ui/button';
-import { getCurrentUser } from '@/lib/current-user';
+import { getSession } from '@/lib/session';
 import { isSiteFromHost } from '@/lib/brand-server';
 import { panelHref } from '@/lib/urls';
 import { allGuides, guidesFor } from '@/lib/guides';
@@ -23,7 +23,10 @@ const SECTIONS: Record<Exclude<Site['id'], 'hub'>, { href: string; label: string
 };
 
 export async function Header({ site }: { site: Site }) {
-  const [user, fromHost] = await Promise.all([getCurrentUser(), isSiteFromHost()]);
+  // Solo hace falta saber si hay sesión (el botón "Mi panel"): la cookie firmada basta, sin leer
+  // la base. Antes cada página pública que abría alguien con sesión despertaba Neon.
+  const [session, fromHost] = await Promise.all([getSession(), isSiteFromHost()]);
+  const user = Boolean(session?.userId);
   const hub = site.id === 'hub';
   const hasGuides = (hub ? allGuides() : guidesFor(site.id)).length > 0;
 

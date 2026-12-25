@@ -106,7 +106,12 @@ export class TrackingSubscriptionsService {
     @Optional() deferred?: DeferredWrites,
   ) {
     if (prisma.enabled) {
-      deferred?.register({ name: 'revisiones de guías', pending: () => this.checkedInMemory.size, flush: () => this.writeChecked() });
+      deferred?.register({
+        name: 'revisiones de guías',
+        pending: () => this.checkedInMemory.size,
+        flush: () => this.writeChecked(),
+        refresh: () => this.preloadSubscribed(),
+      });
     }
   }
 
@@ -228,6 +233,20 @@ export class TrackingSubscriptionsService {
     }
     const { raw: _raw, ...current } = tracking;
     return { subscription: view(sub), tracking: current };
+  }
+
+  /**
+   * Con la base despierta (tick): deja en memoria las guías suscritas activas, para que volver a
+   * suscribir una sin cambios se responda sin la base aunque la haya suscrito otra instancia o
+   * haga más de 2 h (era la mitad de lo que despertaba la base desde esta ruta).
+   */
+  async preloadSubscribed(): Promise<void> {
+    const rows = await this.prisma.trackingSubscription.findMany({ where: { active: true }, take: MAX_SUBSCRIBED });
+    for (const sub of rows) {
+      // Lo revisado en memoria que aún no se escribió gana sobre la fila.
+      if (this.checkedInMemory.has(sub.id)) continue;
+      this.rememberSubscribed(sub);
+    }
   }
 
   private rememberSubscribed(sub: TrackingSubscription): void {

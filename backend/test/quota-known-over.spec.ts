@@ -39,6 +39,10 @@ function fakeDb(start: { used: number; plans: Plan[] }) {
     },
     planUsage: {
       findUnique: async () => (calls.push('planUsage.findUnique'), { used }),
+      findMany: async () => (calls.push('planUsage.findMany'), [{ userId: 'u1', product: 'shalom', used }]),
+    },
+    usageCounter: {
+      findMany: async () => (calls.push('usageCounter.findMany'), []),
     },
     $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
       calls.push('$queryRaw');
@@ -112,7 +116,7 @@ describe('cuota agotada: los reintentos no despiertan la base', () => {
       s.now = () => at(t);
       await s.refresh();
     }
-    expect(db.calls).toContain('planUsage.findUnique');
+    expect(db.calls).toContain('planUsage.findMany');
 
     db.calls.length = 0;
     for (const t of ['12:05', '12:10', '12:35', '13:05']) {

@@ -336,7 +336,7 @@ function fakePro(
       create: async ({ data }: any) => history.push({ createdAt: tick(), ...data }),
       count: async ({ where }: any) => history.filter((h) => h.userId === where.userId && h.ref === where.ref).length,
       findMany: async ({ where }: any) =>
-        history.filter((h) => h.userId === where.userId && (!where.action || h.action === where.action) && (!where.createdAt?.gte || h.createdAt >= where.createdAt.gte)).sort((a, b) => a.createdAt - b.createdAt),
+        history.filter((h) => (!where.userId || h.userId === where.userId) && (!where.action || h.action === where.action) && (!where.createdAt?.gte || h.createdAt >= where.createdAt.gte)).sort((a, b) => a.createdAt - b.createdAt),
     },
     shalomProShipment: {
       upsert: async ({ where, create }: any) => {
@@ -344,12 +344,12 @@ function fakePro(
         return create;
       },
       findUnique: async ({ where }: any) => shipments.get(where.oseId) ?? null,
-      findMany: async ({ where }: any) => [...shipments.values()].filter((x) => x.userId === where.userId).reverse(),
+      findMany: async ({ where }: any = {}) => [...shipments.values()].filter((x) => !where?.userId || x.userId === where.userId).reverse(),
     },
     shalomProAccount: {
       findUnique: async ({ where }: any) => rows.get(id(where)) ?? null,
       findFirst: async ({ where }: any) => ofUser(where.userId)[0] ?? null,
-      findMany: async ({ where, take }: any) => ofUser(where.userId).slice(0, take),
+      findMany: async ({ where, take }: any = {}) => (where?.userId ? ofUser(where.userId) : [...rows.values()]).slice(0, take),
       count: async ({ where }: any) => ofUser(where.userId).length,
       upsert: async ({ where, create, update }: any) => {
         const now = new Date(Date.UTC(2026, 10, 20) + seq++);
@@ -776,6 +776,27 @@ describe('ShalomProService', () => {
 
 describe('rastreo con la cuenta de Shalom Pro que creó la guía', () => {
   const isList = (p: string) => p.startsWith('/service-orders/shipments/');
+
+  it('tras la carga del tick, rastrear no lee la base: ni para un cliente sin Shalom Pro ni para uno con guías', async () => {
+    const pro = fakePro({ lists: { transit: [{ serviceOrderIdEmpresarial: 999001, guideNumber: '87654321', status: 'en_transito' }] } });
+    await pro.service.connect('user-1', { email: 'ventas@tienda.pe', password: 'secreta' });
+    await pro.service.createShipment('user-1', shipment());
+    const fresh = new ShalomProService((pro.service as any).client, (pro.service as any).prisma, pro.secrets, pro.guides);
+    await fresh.preloadOwnTracking();
+    const prisma = (pro.service as any).prisma;
+    const reads = [vi.spyOn(prisma.shalomProShipment, 'findMany'), vi.spyOn(prisma.shalomProAccount, 'findMany'), vi.spyOn(prisma.shalomProConnection, 'findMany')];
+    expect(await fresh.trackOwn('user-1', { orderNumber: '87654321' })).toMatchObject({ kind: 'found', oseId: '999001' });
+    expect(await fresh.trackOwn('user-sin-pro', { orderNumber: '11111111' })).toEqual({ kind: 'not-own' });
+    for (const r of reads) expect(r).not.toHaveBeenCalled();
+  });
+
+  it('la primera guía de un cliente que no tenía nada se rastrea igual (vuelve a mirar la base)', async () => {
+    const pro = fakePro({ lists: { transit: [{ serviceOrderIdEmpresarial: 999001, guideNumber: '87654321', status: 'en_transito' }] } });
+    await pro.service.preloadOwnTracking();
+    await pro.service.connect('user-1', { email: 'ventas@tienda.pe', password: 'secreta' });
+    await pro.service.createShipment('user-1', shipment());
+    expect(await pro.service.trackOwn('user-1', { orderNumber: '87654321' })).toMatchObject({ kind: 'found' });
+  });
 
   it('la busca en las listas de la cuenta (sin captcha ni login) y reusa las listas 5 min', async () => {
     const pro = fakePro({ lists: { transit: [{ serviceOrderIdEmpresarial: 999001, guideNumber: '87654321', status: 'en_transito', destination: { name: 'AV PARRA 379' } }] } });

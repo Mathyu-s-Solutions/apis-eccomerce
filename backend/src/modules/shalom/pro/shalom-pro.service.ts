@@ -6,7 +6,7 @@ import { quotaScope } from '../../../auth/plan-quota';
 import { TtlCache } from '../../../common/cache/ttl-cache';
 import { SecretBox } from '../../../common/crypto/secret-box';
 import { UpstreamError } from '../../../common/errors/upstream.error';
-import { inTickWindow } from '../../../prisma/deferred-writes';
+import { DeferredWrites, inTickWindow } from '../../../prisma/deferred-writes';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { ShalomTrackingAuth } from '../shalom-tracking-auth';
 import {
@@ -33,6 +33,10 @@ const HOUR = 60 * 60 * 1000;
 const MIN = 60_000;
 /** Lo que se lee de la base para rastrear por Shalom Pro se reusa este tiempo (la base duerme si no la tocan). */
 const OWN_TRACKING_TTL_MS = 30 * MIN;
+/** Lo que el tick cargó para rastrear por Shalom Pro vale hasta el próximo tick, con margen. */
+const OWN_PRELOAD_VALID_MS = 75 * MIN;
+/** Tope de guías que carga el tick; si hay más, no se da por completa la carga. */
+const OWN_PRELOAD_MAX = 50_000;
 /** Las listas de envíos de una cuenta: una consulta por lista sirve para todas sus guías. */
 const PRO_LISTS_TTL_MS = 5 * MIN;
 /**
@@ -422,6 +426,13 @@ export class ShalomProService {
   private readonly proLists = new TtlCache<Array<Record<string, any>>>(PRO_LISTS_TTL_MS);
   private readonly accountsList = new TtlCache<ShalomProAccountView[]>(ACCOUNTS_TTL_MS);
   private readonly trackingLoginFailed = new Map<string, number>();
+  /**
+   * Clientes con algo de Shalom Pro (guías o cuentas) según la última carga del tick. Un cliente
+   * que no está no tiene guías creadas con la API: su rastreo no lee la base para saberlo (antes
+   * cada instancia nueva leía tres tablas por cada cliente que rastreaba, tuviera o no cuenta).
+   */
+  private ownUsers = new Set<string>();
+  private ownLoadedAt: number | null = null;
 
   constructor(
     private readonly client: ShalomProClient,
@@ -429,7 +440,47 @@ export class ShalomProService {
     private readonly secrets: SecretBox,
     private readonly guides: ShalomGuideCache,
     @Optional() private readonly trackingAuth?: ShalomTrackingAuth,
-  ) {}
+    @Optional() deferred?: DeferredWrites,
+  ) {
+    if (prisma.enabled) {
+      deferred?.register({
+        name: 'rastreo por Shalom Pro',
+        pending: () => 0,
+        flush: async () => {},
+        refresh: () => this.preloadOwnTracking(),
+      });
+    }
+  }
+
+  /** Con la base despierta (tick): carga lo que hace falta para rastrear por Shalom Pro, de todos los clientes. */
+  async preloadOwnTracking(now = Date.now()): Promise<void> {
+    if (!this.prisma.enabled || !this.secrets.available) return;
+    const [shipments, accounts, connects] = await Promise.all([
+      this.prisma.shalomProShipment.findMany({
+        select: { userId: true, oseId: true, orderNumber: true, accountRef: true, createdAt: true },
+        orderBy: { createdAt: 'desc' },
+        take: OWN_PRELOAD_MAX,
+      }),
+      this.prisma.shalomProAccount.findMany(),
+      this.prisma.shalomProConnection.findMany({
+        where: { action: 'connect' },
+        select: { userId: true, ref: true, accountHash: true, createdAt: true },
+        orderBy: { createdAt: 'asc' },
+      }),
+    ]);
+    const byUser = new Map<string, OwnTracking>();
+    const of = (userId: string) => {
+      let own = byUser.get(userId);
+      if (!own) byUser.set(userId, (own = { shipments: [], accounts: [], connects: [] }));
+      return own;
+    };
+    for (const { userId, ...s } of shipments) of(userId).shipments.push(s);
+    for (const a of accounts) of(a.userId).accounts.push(a);
+    for (const { userId, ...c } of connects) of(userId).connects.push(c);
+    for (const [userId, own] of byUser) this.ownTracking.set(userId, own);
+    this.ownUsers = new Set(byUser.keys());
+    this.ownLoadedAt = shipments.length < OWN_PRELOAD_MAX ? now : null;
+  }
 
   private db(): PrismaService {
     if (!this.prisma.enabled) throw new ServiceUnavailableException('Crear guías de Shalom necesita la base de datos (DATABASE_URL).');
@@ -688,6 +739,8 @@ export class ShalomProService {
       .catch((err) => this.logger.error(`No se registró la guía ${orderNumber} (ose_id ${oseId}) de ${userId}: ${String(err)}`));
     // Rastreable por Shalom Pro desde ya en esta instancia, sin volver a leer la base.
     this.ownTracking.stale(userId)?.shipments.unshift({ oseId, orderNumber, accountRef: account.ref, createdAt: new Date() });
+    // Si era su primera guía, su rastreo vuelve a mirar la base (ya la tiene).
+    this.ownUsers.add(userId);
     // El rastreo de esta guía ya conoce su ose_id (se guarda un hash, no la clave).
     if (orderCode) {
       await guideKey(orderNumber, orderCode)
@@ -808,6 +861,10 @@ export class ShalomProService {
   async trackOwn(userId: string, by: { oseId: string } | { orderNumber: string }): Promise<ProTrack> {
     if (!this.prisma.enabled || !this.secrets.available) return { kind: 'not-own' };
     const stale = this.ownTracking.stale(userId);
+    // El tick cargó a todos hace poco y este cliente no tiene nada de Shalom Pro: no es suya, sin leer la base.
+    if (!stale && this.ownLoadedAt !== null && Date.now() - this.ownLoadedAt < OWN_PRELOAD_VALID_MS && !this.ownUsers.has(userId)) {
+      return { kind: 'not-own' };
+    }
     const own = stale && !inTickWindow(Date.now()) ? stale : await this.ownTracking.get(userId, () => this.loadOwnTracking(userId));
     const shipment = 'oseId' in by ? own.shipments.find((s) => s.oseId === by.oseId) : own.shipments.find((s) => s.orderNumber === by.orderNumber);
     if (!shipment) return { kind: 'not-own' };

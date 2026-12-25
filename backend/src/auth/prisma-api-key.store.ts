@@ -104,6 +104,9 @@ interface Counter {
  * por todas sus keys); `usage_counters` sigue contando por key para mostrar el consumo de cada
  * una en el portal.
  */
+/** El consumo que leyó el tick vale hasta el próximo (cada hora), con margen si uno se atrasa. */
+const USAGE_SNAPSHOT_VALID_MS = 75 * 60_000;
+
 @Injectable()
 export class PrismaApiKeyStore extends ApiKeyStore {
   private readonly logger = new Logger(PrismaApiKeyStore.name);
@@ -112,6 +115,12 @@ export class PrismaApiKeyStore extends ApiKeyStore {
   /** Consumo por key (informativo) de las keys con dueño, aún sin escribir: `apiKeyId|period` → n. */
   private readonly keyCounts = new Map<string, number>();
   private readonly keyFailures = new Map<string, number>();
+  /**
+   * El consumo del mes de todos los planes y keys, leído en el tick (`counter id` → usado). Un
+   * contador que la instancia todavía no tenía toma su base de aquí en vez de leer la base de
+   * datos: si no aparece, no se consumió nada este mes. Vale hasta el próximo tick.
+   */
+  private usageSnapshot: { period: string; at: number; used: Map<string, number> } | null = null;
   /** Reloj (los tests lo fijan). */
   now: () => number = () => Date.now();
 
@@ -244,14 +253,36 @@ export class PrismaApiKeyStore extends ApiKeyStore {
       const byHash = new Map(rows.map((r) => [r.keyHash, r]));
       for (const h of chunk) this.keys.set(h, { record: toRecord(byHash.get(h) ?? null), loadedAt: now });
     }
+    // Las keys activas que esta instancia todavía no vio: el primer request de cada cliente (tras
+    // un despliegue o un arranque en frío) despertaba la base solo para leer su key (21-dic).
+    const room = MAX_CACHED_KEYS - this.keys.size;
+    if (room > 0) {
+      const unseen = await this.prisma.apiKey.findMany({
+        where: { enabled: true, keyHash: { notIn: [...this.keys.keys()] } },
+        include: KEY_INCLUDE,
+        orderBy: { createdAt: 'desc' },
+        take: room,
+      });
+      for (const row of unseen) this.keys.set(row.keyHash, { record: toRecord(row), loadedAt: now });
+    }
     const period = currentPeriod();
+    // El consumo del mes de todos: así el primer request de un cliente en esta instancia no
+    // despierta la base para leer cuánto le queda.
+    const [plans, keyCounters] = await Promise.all([
+      this.prisma.planUsage.findMany({ where: { period }, select: { userId: true, product: true, used: true } }),
+      this.prisma.usageCounter.findMany({ where: { period }, select: { apiKeyId: true, used: true } }),
+    ]);
+    const used = new Map<string, number>();
+    for (const r of plans) used.set(`plan|${r.userId}|${r.product}|${period}`, r.used);
+    for (const r of keyCounters) used.set(`key|${r.apiKeyId}||${period}`, r.used);
+    this.usageSnapshot = { period, at: now, used };
     for (const [id, c] of this.counters) {
       if (c.period !== period && !c.pending) {
         this.counters.delete(id);
         continue;
       }
       if (c.base !== null && !c.pending) {
-        await this.withLock(c, async () => void (c.base = await this.readCounter(c)));
+        await this.withLock(c, async () => void (c.base = used.get(id) ?? 0));
         // Recién leído de la base: si sigue sin cuota, los reintentos siguen sin despertarla otro
         // rato (si el plan cambió, el límite ya no coincide y `knownOver` vuelve a preguntar).
         if (c.over) c.over.at = this.now();
@@ -311,8 +342,18 @@ export class PrismaApiKeyStore extends ApiKeyStore {
   private async ensureBase(c: Counter): Promise<void> {
     if (c.base !== null) return;
     await this.withLock(c, async () => {
-      if (c.base === null) c.base = await this.readCounter(c);
+      if (c.base !== null) return;
+      const snap = this.usageSnapshot;
+      if (snap && snap.period === c.period && Date.now() - snap.at < USAGE_SNAPSHOT_VALID_MS) {
+        c.base = snap.used.get(this.counterId(c)) ?? 0;
+        return;
+      }
+      c.base = await this.readCounter(c);
     });
+  }
+
+  private counterId(c: Counter): string {
+    return `${c.table}|${c.owner}|${c.product}|${c.period}`;
   }
 
   private async readCounter(c: Counter): Promise<number> {
