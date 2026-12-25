@@ -244,6 +244,18 @@ export class PrismaApiKeyStore extends ApiKeyStore {
       const byHash = new Map(rows.map((r) => [r.keyHash, r]));
       for (const h of chunk) this.keys.set(h, { record: toRecord(byHash.get(h) ?? null), loadedAt: now });
     }
+    // Las keys activas que esta instancia todavía no vio: el primer request de cada cliente (tras
+    // un despliegue o un arranque en frío) despertaba la base solo para leer su key (21-dic).
+    const room = MAX_CACHED_KEYS - this.keys.size;
+    if (room > 0) {
+      const unseen = await this.prisma.apiKey.findMany({
+        where: { enabled: true, keyHash: { notIn: [...this.keys.keys()] } },
+        include: KEY_INCLUDE,
+        orderBy: { createdAt: 'desc' },
+        take: room,
+      });
+      for (const row of unseen) this.keys.set(row.keyHash, { record: toRecord(row), loadedAt: now });
+    }
     const period = currentPeriod();
     for (const [id, c] of this.counters) {
       if (c.period !== period && !c.pending) {
