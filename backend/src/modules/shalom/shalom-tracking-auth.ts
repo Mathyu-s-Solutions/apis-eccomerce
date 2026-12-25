@@ -3,6 +3,7 @@ import { CAPTCHA_PROVIDER, type CaptchaProvider } from '../../common/captcha/cap
 import { SecretBox } from '../../common/crypto/secret-box';
 import { UpstreamError } from '../../common/errors/upstream.error';
 import { CONFIG_TOKEN, type AppConfig } from '../../config/configuration';
+import { DeferredWrites } from '../../prisma/deferred-writes';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DEFAULT_PRO_ACCOUNT } from './dto/shalom-pro.dto';
 import { ShalomAuthError, type ShalomPost, ShalomWebClient } from './shalom-web.client';
@@ -15,6 +16,16 @@ const SKIP_MS = 6 * 60 * 60_000;
 const MARGIN_MS = 2 * 60_000;
 /** Si Shalom no dice cuánto dura el token. */
 const DEFAULT_TTL_S = 3600;
+/** Las cuentas que cargó el tick valen hasta el próximo (cada hora), con margen si uno se atrasa. */
+const ACCOUNTS_VALID_MS = 75 * 60_000;
+
+interface StoredAccount {
+  ref: string;
+  email: string;
+  /** Cifrada (SecretBox): se abre solo al iniciar sesión. */
+  password: string;
+  createdAt: Date;
+}
 
 interface Credentials {
   key: string;
@@ -48,6 +59,15 @@ export class ShalomTrackingAuth {
   private readonly logins = new Map<string, Promise<string>>();
   /** Clientes cuya cuenta no se usa (no tienen, o no entra) → hasta cuándo. */
   private readonly skip = new Map<string, number>();
+  /**
+   * Las cuentas de Shalom Pro de todos los clientes (contraseña cifrada), cargadas en el tick, que
+   * ya tiene la base despierta. Antes cada sesión de rastreo nueva (~2 min) de un cliente con
+   * cuenta leía la base, y la despertaba si dormía.
+   */
+  private accounts = new Map<string, StoredAccount[]>();
+  private accountsAt: number | null = null;
+  /** Clientes que conectaron o quitaron su cuenta después de la carga: se miran en la base. */
+  private readonly changed = new Set<string>();
 
   constructor(
     @Inject(CONFIG_TOKEN) private readonly config: AppConfig,
@@ -55,7 +75,31 @@ export class ShalomTrackingAuth {
     @Inject(CAPTCHA_PROVIDER) private readonly captcha: CaptchaProvider,
     private readonly prisma: PrismaService,
     @Optional() private readonly secrets?: SecretBox,
-  ) {}
+    @Optional() deferred?: DeferredWrites,
+  ) {
+    if (prisma.enabled) {
+      deferred?.register({
+        name: 'cuentas de Shalom Pro para rastrear',
+        pending: () => 0,
+        flush: async () => {},
+        refresh: () => this.loadAccounts(),
+      });
+    }
+  }
+
+  /** Con la base despierta (tick): carga las cuentas de todos los clientes. */
+  async loadAccounts(now = Date.now()): Promise<void> {
+    if (!this.secrets?.available) return;
+    const rows = await this.prisma.shalomProAccount.findMany({
+      select: { userId: true, ref: true, email: true, password: true, createdAt: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    const accounts = new Map<string, StoredAccount[]>();
+    for (const { userId, ...a } of rows) accounts.set(userId, [...(accounts.get(userId) ?? []), a]);
+    this.accounts = accounts;
+    this.accountsAt = now;
+    this.changed.clear();
+  }
 
   /** Si se rastrea con sesión (SHALOM_TRACKING_LOGIN). Apagado, el rastreo va sin login. */
   get enabled(): boolean {
@@ -154,6 +198,7 @@ export class ShalomTrackingAuth {
   forget(userId: string): void {
     this.skip.delete(userId);
     this.tokens.delete(`user:${userId}`);
+    this.changed.add(userId);
   }
 
   private cached(key: string, now: number): string | null {
@@ -182,9 +227,18 @@ export class ShalomTrackingAuth {
   }
 
   /** La cuenta de Shalom Pro del cliente: la principal o, si no, la primera que conectó. */
-  private async clientCredentials(userId: string): Promise<Credentials | null> {
+  private async clientCredentials(userId: string, now = Date.now()): Promise<Credentials | null> {
     if (!this.prisma.enabled || !this.secrets?.available) return null;
-    const accounts = await this.prisma.shalomProAccount.findMany({ where: { userId }, orderBy: { createdAt: 'asc' } });
+    let accounts: StoredAccount[];
+    if (this.accountsAt !== null && now - this.accountsAt < ACCOUNTS_VALID_MS && !this.changed.has(userId)) {
+      accounts = this.accounts.get(userId) ?? [];
+    } else {
+      accounts = await this.prisma.shalomProAccount.findMany({ where: { userId }, orderBy: { createdAt: 'asc' } });
+      if (this.accountsAt !== null) {
+        this.accounts.set(userId, accounts.map(({ ref, email, password, createdAt }) => ({ ref, email, password, createdAt })));
+        this.changed.delete(userId);
+      }
+    }
     const account = accounts.find((a) => a.ref === DEFAULT_PRO_ACCOUNT) ?? accounts[0];
     if (!account) return null;
     return { key: `user:${userId}`, email: account.email, password: this.secrets.open(account.password) };
